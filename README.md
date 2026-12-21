@@ -1,0 +1,56 @@
+# Atelier Audio
+
+Éditeur audio dans l’esprit d’Audacity, pensé pour l’iPhone. C’est une application web installable (PWA) : elle s’ouvre dans Safari, s’ajoute à l’écran d’accueil et fonctionne ensuite hors ligne. Aucun fichier n’est envoyé sur internet.
+
+## Ce que fait la version actuelle (étape 1)
+
+- Ouvrir un fichier audio depuis l’app Fichiers (MP3, M4A, AAC, WAV, AIFF, CAF, FLAC…).
+- Forme d’onde avec règle de temps et mini-carte de navigation.
+- Gestes : glisser un doigt pour sélectionner, toucher pour placer le curseur, pincer pour zoomer, glisser les ronds pour ajuster la sélection.
+- Couper, copier, coller, supprimer, rogner, remplacer par un silence, insérer un autre fichier.
+- Annuler et rétablir (200 niveaux).
+- Lecture, lecture de la sélection, lecture en boucle.
+- Export en MP3 (128, 192 ou 320 kb/s) ou WAV, du fichier entier ou de la sélection, puis partage (AirDrop, Messages, Fichiers…).
+- Raccourcis clavier avec un clavier (espace, ⌘Z, ⌘X, ⌘C, ⌘V, ⌘A, ⌘T, Suppr).
+
+## Feuille de route
+
+1. ✅ Éditeur de base
+2. Effets : fondus, normalisation, vitesse, égaliseur, **panneau Voix** (hauteur, corps, grain, souffle, préréglages)
+3. Suppression des silences, découpage automatique, enregistrement au micro, sonneries `.m4r`, réduction de bruit, sauvegarde des projets
+4. Séparation des pistes (voix, batterie, basse, guitare, piano, reste) par IA sur l’appareil
+5. Multipiste, spectrogramme
+
+## Installer sur iPhone
+
+1. Ouvrir l’adresse de l’application dans **Safari**.
+2. Toucher **Partager** puis **Sur l’écran d’accueil**.
+
+L’application doit être servie en HTTPS (GitHub Pages, Netlify, Cloudflare Pages…) pour pouvoir être installée et fonctionner hors ligne.
+
+Si le son ne sort pas alors que le bouton silencieux de l’iPhone est activé : sur iOS 17 et plus, l’application le contourne automatiquement ; sur les versions plus anciennes, il faut désactiver le mode silencieux.
+
+## Développement
+
+Aucune étape de compilation : ce sont des fichiers HTML, CSS et JavaScript (modules ES) servis tels quels.
+
+```sh
+npm start          # serveur local sur http://localhost:8080
+npm test           # tests du modèle d’édition (Node 18+)
+npm run e2e        # test de bout en bout dans Chromium, écran d’iPhone (Playwright requis)
+```
+
+### Organisation
+
+| Fichier | Rôle |
+|---|---|
+| `js/track.js` | Modèle d’édition non destructif : la piste est une liste de segments qui pointent vers l’audio d’origine. Couper ou annuler ne copie aucun échantillon. |
+| `js/waveform.js` | Dessin de la forme d’onde et gestes tactiles |
+| `js/player.js` | Lecture par petits morceaux (économe en mémoire sur iPhone) |
+| `js/encoders.js`, `js/mp3-worker.js` | Export WAV et MP3 (MP3 dans un worker) |
+| `js/app.js` | Interface et branchements |
+| `sw.js` | Cache hors ligne (changer `VERSION` à chaque publication) |
+
+### Licences
+
+L’encodeur MP3 [lamejs](https://github.com/zhuker/lamejs) est inclus sans modification dans `vendor/lamejs/`, sous licence LGPL (voir `vendor/lamejs/LICENSE`).
