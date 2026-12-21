@@ -55,3 +55,21 @@ test('prompt Suno complet et cohérent', () => {
   assert.match(pi.exclude, /vocals/);
   assert.match(pi.lyrics, /\[Drop\]/);
 });
+
+test('portrait de la voix : tessiture, vibrato, grain', () => {
+  const p = aSung.vocals.portrait;
+  assert.ok(p, 'portrait présent');
+  assert.ok(Math.abs(p.vibratoDepth - 41) < 12, `vibrato ${p.vibratoDepth.toFixed(0)} cents crête à crête`);
+  const on = p.traits.filter((t) => t.on).map((t) => t.id);
+  assert.ok(on.includes('tessitura') && on.includes('vibrato'));
+  assert.equal(p.traits.find((t) => t.id === 'texture').text, 'clear, smooth voice');
+  const plan = [['intro', 4], ['verse', 8], ['chorus', 8], ['outro', 4]];
+  const rasp = synthSong({ voice: true, plan, rasp: 1 });
+  assert.match(analyzeMusic(rasp.mono, rasp.sr).vocals.portrait.traits.find((t) => t.id === 'texture').text, /raspy/);
+  const breath = synthSong({ voice: true, plan, breath: 0.6 });
+  assert.match(analyzeMusic(breath.mono, breath.sr).vocals.portrait.traits.find((t) => t.id === 'texture').text, /breathy/);
+  // Les traits arrivent dans le champ Styles, juste après le genre vocal.
+  const pr = buildSunoPrompt(aSung, { genres: ['pop'], voiceTraits: ['mezzo-soprano voice', 'subtle vibrato'] });
+  assert.match(pr.styles, /female vocals, mezzo-soprano voice, subtle vibrato/);
+  assert.equal(aInstru.vocals.portrait, null);
+});

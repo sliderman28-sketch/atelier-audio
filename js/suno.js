@@ -124,7 +124,7 @@ function sectionHint(s, a, prev) {
 
 /**
  * Construit tous les champs Suno.
- * choices : { genres: [id], descriptors: [texte], vocals: 'male'|'female'|'none'|'auto',
+ * choices : { genres: [id], descriptors: [texte], voiceTraits: [texte], vocals: 'male'|'female'|'none'|'auto',
  *             sections (éditées), language, title, hints (bool), genreConfidence (0..1) }
  */
 export function buildSunoPrompt(a, choices) {
@@ -143,6 +143,7 @@ export function buildSunoPrompt(a, choices) {
   if (instrumental) style.push('instrumental');
   else {
     style.push(vocals === 'male' ? 'male vocals' : 'female vocals');
+    style.push(...(choices.voiceTraits || []));
     if (choices.language) style.push(`${choices.language} lyrics`);
   }
   let styles = [...new Set(style.filter(Boolean))].join(', ');

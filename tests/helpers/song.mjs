@@ -1,5 +1,5 @@
 // Morceau synthétique pour les tests : structure connue, tempo et tonalité connus.
-export function synthSong({ sr = 44100, bpm = 128, plan, voice = false } = {}) {
+export function synthSong({ sr = 44100, bpm = 128, plan, voice = false, breath = 0, rasp = 0, band = true } = {}) {
   const beat = (60 / bpm) * sr;
   const bar = beat * 4;
   // Accords de la mineur : Am, F, C, G (fondamentales en Hz)
@@ -19,6 +19,7 @@ export function synthSong({ sr = 44100, bpm = 128, plan, voice = false } = {}) {
         const t = i / sr;
         const posBeat = (i % beat) / sr;
         let v = 0;
+        if (!band) continue;
         // grosse caisse sur chaque temps
         if (kind !== 'outro') v += 0.6 * Math.sin(2 * Math.PI * (50 + 80 * Math.exp(-posBeat * 30)) * posBeat) * Math.exp(-posBeat * 9);
         // charleston sur les contretemps
@@ -40,6 +41,7 @@ export function synthSong({ sr = 44100, bpm = 128, plan, voice = false } = {}) {
     // voix chantée qui glisse (vibrato) dans couplets et refrains
     let ph = 0;
     let bi = 0;
+    let jit = 0;
     for (const [kind, bars] of plan) {
       const s0 = Math.round(bi * bar), s1 = Math.round((bi + bars) * bar);
       bi += bars;
@@ -47,10 +49,14 @@ export function synthSong({ sr = 44100, bpm = 128, plan, voice = false } = {}) {
       for (let i = s0; i < s1 && i < n; i++) {
         const t = i / sr;
         const note = 220 * 2 ** ((Math.floor(t * 2) % 5) * 2 / 12);
-        const f0 = note * (1 + 0.012 * Math.sin(2 * Math.PI * 5.5 * t));
+        // rauque : période irrégulière d'un cycle à l'autre
+        if (rasp && Math.floor(ph / (2 * Math.PI)) !== Math.floor((ph + (2 * Math.PI * note) / sr) / (2 * Math.PI))) jit = (noise() * rasp * 0.03);
+        const f0 = note * (1 + 0.012 * Math.sin(2 * Math.PI * 5.5 * t) + jit);
         ph += (2 * Math.PI * f0) / sr;
         let v = 0;
         for (let h = 1; h < 12; h++) v += (0.3 / h) * Math.sin(h * ph) * (1 + 2 * Math.exp(-(((h * f0 - 800) / 300) ** 2)));
+        // souffle : bruit modulé par les impulsions de la voix
+        if (breath) v = v * (1 - 0.5 * breath) + breath * 0.5 * noise() * (0.6 + 0.4 * Math.cos(ph));
         out[i] += 0.25 * v;
       }
     }

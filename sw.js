@@ -1,6 +1,6 @@
 // Service worker : met l'application en cache pour qu'elle marche hors ligne.
 // Changer VERSION à chaque mise à jour publiée.
-const VERSION = 'atelier-audio-v6';
+const VERSION = 'atelier-audio-v7';
 const FILES = [
   './',
   'index.html',

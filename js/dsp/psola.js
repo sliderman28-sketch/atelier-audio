@@ -45,6 +45,7 @@ export function analyzePitch(mono, sr, { strict = 0.15, loose = 0.3, marks: want
   const hop = Math.round(fs * 0.01);
   const frames = Math.max(1, Math.ceil(m / hop));
   const f0 = new Float32Array(frames); // 0 = non voisé
+  const aper = new Float32Array(frames); // apériodicité (0 = son parfaitement périodique)
   const rms = new Float32Array(frames);
   const d = new Float64Array(maxLag + 2);
   let maxRms = 0;
@@ -100,6 +101,7 @@ export function analyzePitch(mono, sr, { strict = 0.15, loose = 0.3, marks: want
       const den = a - 2 * b + c;
       const shift = den > 1e-12 ? Math.max(-0.5, Math.min(0.5, (0.5 * (a - c)) / den)) : 0;
       f0[f] = fs / (best + shift);
+      aper[f] = Math.max(0, d[best]);
     }
   }
 
@@ -128,7 +130,7 @@ export function analyzePitch(mono, sr, { strict = 0.15, loose = 0.3, marks: want
 
   const voicedRatio = loud ? voicedLoud / loud : 0;
   const frameSeconds = (hop * D) / sr;
-  if (!wantMarks) return { f0: sm, rms, frameSeconds, voicedRatio };
+  if (!wantMarks) return { f0: sm, aper, rms, frameSeconds, voicedRatio };
 
   // Repères de période sur le signal d'origine, alignés sur les crêtes d'un signal lissé.
   const lp = new Float32Array(n);

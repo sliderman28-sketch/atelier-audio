@@ -498,3 +498,4 @@ dialog .project-list li { background: var(--panel-2); }
 .suno-tags summary { font-size: 14px; color: var(--accent); padding: 6px 0; }
 .suno-add { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
 .suno-add input { flex: 1 1 160px; }
+.suno-portrait { margin-top: 4px; }

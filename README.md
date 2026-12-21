@@ -18,7 +18,7 @@
 - **Enregistrer au micro**, puis ouvrir l’enregistrement comme nouveau projet ou l’insérer au curseur.
 - **Export M4A** (AAC) et **sonnerie iPhone `.m4r`** (40 s au plus, avec le mode d’emploi pour l’installer via GarageBand).
 - **Projets sauvegardés automatiquement** sur l’iPhone (IndexedDB) : on les retrouve à la réouverture, avec renommage et suppression.
-- **Prompt Suno** (bouton Suno ou Menu) : l’app analyse le morceau (tempo, tonalité, structure, voix, caractère du son) et prépare tous les champs du mode Avancé de Suno — paroles avec les balises de sections, styles, styles à exclure, genre vocal, étrangeté, influence du style, titre — à copier. Tout est modifiable, et le catalogue de balises peut être complété dans l’app.
+- **Prompt Suno** (bouton Suno ou Menu) : l’app analyse le morceau (tempo, tonalité, structure, voix et portrait de la voix — tessiture, grain, vibrato, phrasé —, caractère du son) et prépare tous les champs du mode Avancé de Suno — paroles avec les balises de sections, styles, styles à exclure, genre vocal, étrangeté, influence du style, titre — à copier. Tout est modifiable, et le catalogue de balises peut être complété dans l’app.
 - Raccourcis clavier avec un clavier (espace, ⌘Z, ⌘X, ⌘C, ⌘V, ⌘A, ⌘T, Suppr).
 
 ## Feuille de route

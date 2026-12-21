@@ -2,6 +2,7 @@
 import { formatTime } from './waveform.js';
 import { GENRES, rankGenres, suggestDescriptors, buildSunoPrompt } from './suno.js';
 import { allTags, loadUserTags, saveUserTags, LABEL_FR } from './suno-tags.js';
+import { tessituraFor, noteName } from './dsp/analyze.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -141,6 +142,17 @@ export class SunoPage {
     };
     const descriptors = () => suggestDescriptors(a, GENRES.find((g) => g.id === state.genres[0]));
     state.descriptors = descriptors().filter((x) => x.on).map((x) => x.text);
+    const portrait = a.vocals.portrait;
+    const traits = portrait ? portrait.traits.map((t) => ({ ...t })) : [];
+    const syncTessitura = () => {
+      const t = traits.find((x) => x.id === 'tessitura');
+      if (!t || state.vocals === 'none') return;
+      const tess = tessituraFor(state.vocals, portrait.medianF0);
+      t.text = tess.en;
+      t.fr = tess.fr;
+    };
+    syncTessitura();
+    const voiceTraits = () => (state.vocals === 'none' ? [] : traits.filter((t) => t.on).map((t) => t.text));
     let lyricsEdited = false;
 
     const voixTxt = a.vocals.present
@@ -172,6 +184,12 @@ export class SunoPage {
         <label><input type="radio" name="sv" value="female"><span>Femme</span></label>
         <label><input type="radio" name="sv" value="male"><span>Homme</span></label>
         <label><input type="radio" name="sv" value="none"><span>Instrumental</span></label>
+      </div>
+      <div class="suno-portrait" data-portrait ${portrait ? '' : 'hidden'}>
+        <h3 class="suno-h">Portrait de la voix</h3>
+        <p class="sheet-sub" data-portrait-facts></p>
+        <div class="chips wrap" data-traits></div>
+        <p class="sheet-sub">Ces mots décrivent le type de voix pour que Suno en crée une du même genre — une voix originale, pas la copie d’une personne.</p>
       </div>
       <label class="suno-field" data-lang-row>Langue des paroles
         <select class="suno-select" data-lang>${LANGUAGES.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
@@ -236,6 +254,18 @@ export class SunoPage {
       for (const t of state.descriptors) if (!list.some((x) => x.text === t)) list.push({ text: t, fr: t, on: true });
       q('[data-desc]').innerHTML = list.map((x) => `<button type="button" class="chip${state.descriptors.includes(x.text) ? ' on' : ''}" data-d="${esc(x.text)}" title="${esc(x.text)}">${esc(x.fr)}</button>`).join('');
     };
+    const renderPortrait = () => {
+      const box2 = q('[data-portrait]');
+      box2.hidden = !portrait || state.vocals === 'none';
+      if (box2.hidden) return;
+      const facts = [
+        `Hauteur moyenne ${Math.round(portrait.medianF0)} Hz (${noteName(portrait.medianF0)})`,
+        `de ${noteName(portrait.lowF0)} à ${noteName(portrait.highF0)}`,
+      ];
+      if (portrait.vibratoShare > 0.3) facts.push(`vibrato ±${Math.round(portrait.vibratoDepth / 2)} cents`);
+      q('[data-portrait-facts]').textContent = facts.join(' · ');
+      q('[data-traits]').innerHTML = traits.map((t, i) => `<button type="button" class="chip${t.on ? ' on' : ''}" data-trait="${i}" title="${esc(t.text)}">${esc(t.fr)}</button>`).join('');
+    };
     const renderSections = () => {
       const opts = [...new Set([...structureLabels, ...state.sections.map((s) => s.label)])];
       q('[data-sections]').innerHTML = state.sections.map((s, i) => `
@@ -256,7 +286,7 @@ export class SunoPage {
 
     const regenerate = () => {
       const r = ranked.find((x) => x.id === state.genres[0]);
-      const p = buildSunoPrompt(a, { ...state, genreConfidence: r ? r.score : 0.5 });
+      const p = buildSunoPrompt(a, { ...state, voiceTraits: voiceTraits(), genreConfidence: r ? r.score : 0.5 });
       this.prompt = p;
       if (!lyricsEdited) out('lyrics').value = p.lyrics;
       out('styles').value = p.styles;
@@ -277,6 +307,7 @@ export class SunoPage {
 
     renderGenres();
     renderDesc();
+    renderPortrait();
     renderSections();
     renderTags();
     box.querySelector(`[data-vocals] input[value="${state.vocals}"]`).checked = true;
@@ -291,6 +322,14 @@ export class SunoPage {
         if (state.genres.includes(id)) state.genres = state.genres.filter((g) => g !== id);
         else state.genres = [...state.genres, id].slice(-3);
         renderGenres();
+        regenerate();
+      } else if (el.dataset.trait) {
+        const t = traits[Number(el.dataset.trait)];
+        // Un seul choix par famille (grain, vibrato, débit…) : cocher l'un décoche les autres.
+        const fam = (x) => (['warm', 'bright'].includes(x.id) ? 'color' : x.id);
+        if (!t.on) for (const o of traits) if (o !== t && fam(o) === fam(t)) o.on = false;
+        t.on = !t.on;
+        renderPortrait();
         regenerate();
       } else if (el.dataset.d) {
         const t = el.dataset.d;
@@ -358,6 +397,8 @@ export class SunoPage {
       const el = e.target;
       if (el.name === 'sv') {
         state.vocals = el.value;
+        syncTessitura();
+        renderPortrait();
         renderSections();
         regenerate();
       } else if ('lang' in el.dataset) {

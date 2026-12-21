@@ -201,10 +201,18 @@ try {
   await page.waitForSelector('#suno-dialog [data-results]:not([hidden])', { timeout: 60000 });
   const styles = await page.inputValue('#suno-dialog [data-out="styles"]');
   assert.match(styles, /128 BPM, A minor/, styles);
-  assert.match(styles, /female vocals, French lyrics/);
+  assert.match(styles, /female vocals, .*French lyrics$/);
   const lyrics = await page.inputValue('#suno-dialog [data-out="lyrics"]');
   assert.match(lyrics, /^\[Intro\][\s\S]*\[Verse 1\][\s\S]*\[Chorus\]/);
   assert.equal(await page.locator('#suno-dialog .suno-sections li').count(), 6);
+  // Portrait de la voix
+  assert.ok(await page.isVisible('#suno-dialog [data-portrait]'), 'portrait affiché');
+  assert.match(await page.textContent('#suno-dialog [data-portrait-facts]'), /Hauteur moyenne \d+ Hz/);
+  assert.match(styles, /female vocals, mezzo-soprano voice/);
+  await page.locator('#suno-dialog [data-portrait]').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${shots}/22-portrait.png` });
+  await page.locator('#suno-dialog [data-trait]', { hasText: 'Voix puissante' }).tap();
+  assert.match(await page.inputValue('#suno-dialog [data-out="styles"]'), /powerful, belting voice/);
   await page.screenshot({ path: `${shots}/20-suno-analyse.png` });
   // Changer de genre et de voix met à jour les champs
   await page.locator('#suno-dialog input[name="sv"][value="none"] + span').tap();

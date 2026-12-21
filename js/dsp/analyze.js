@@ -297,6 +297,7 @@ export function analyzeMusic(mono, sr, onprogress = () => {}) {
   const pSec = pa.frameSeconds;
   const moving = new Uint8Array(pf.length);
   const vocalF0 = [];
+  const vocalRuns = [];
   // Une voix forme des traits de hauteur continus d'au moins ~100 ms, qui bougent sans cesse
   // un peu (glissés, vibrato) ; une note d'instrument reste fixe, et les fausses détections
   // sur la batterie sont trop courtes ou sautent dans tous les sens.
@@ -326,6 +327,7 @@ export function analyzeMusic(mono, sr, onprogress = () => {}) {
       const r1 = den ? num / den : 0;
       if (r1 > 0.15 && hi - lo > 12) {
         for (let i = i0; i < i1; i++) moving[i] = 1;
+        vocalRuns.push([i0, i1]);
         const seg = Array.from(pf.subarray(i0, i1)).sort((a, b) => a - b);
         for (let k = 0; k < run; k += 2) vocalF0.push(seg[seg.length >> 1]);
       }
@@ -519,7 +521,13 @@ export function analyzeMusic(mono, sr, onprogress = () => {}) {
     beatStrength,
     firstDownbeat,
     key,
-    vocals: { present: hasVocals, share: vocalShare, gender, medianF0: medF0 },
+    vocals: {
+      present: hasVocals,
+      share: vocalShare,
+      gender,
+      medianF0: medF0,
+      portrait: hasVocals ? voicePortrait({ pf, aper: pa.aper, runs: vocalRuns, pSec, gender, bands, NB, fps, frames }) : null,
+    },
     features,
     sections: sections.map(({ vec, blocks: _b, ...s }) => s),
   };
@@ -598,4 +606,183 @@ export function labelSections(a) {
     } else merged.push(s);
   }
   return merged;
+}
+
+// ---------- Portrait de la voix ----------
+
+/** Tessiture d'après la hauteur moyenne de la voix. */
+export function tessituraFor(gender, f0) {
+  const t = TESSITURA[gender === 'male' ? 'male' : 'female'].find(([a, b]) => f0 >= a && f0 < b);
+  return { id: t[2], fr: t[3], en: t[4] };
+}
+
+/** Nom de note (français) d'une fréquence, ex. 220 → « La2 ». */
+export function noteName(f) {
+  const NAMES = ['Do', 'Do#', 'Ré', 'Mib', 'Mi', 'Fa', 'Fa#', 'Sol', 'Lab', 'La', 'Sib', 'Si'];
+  const m = Math.round(69 + 12 * Math.log2(f / 440));
+  return `${NAMES[((m % 12) + 12) % 12]}${Math.floor(m / 12) - 1}`;
+}
+
+const TESSITURA = {
+  male: [
+    [0, 105, 'bass', 'Basse', 'deep bass voice'],
+    [105, 150, 'baritone', 'Baryton', 'baritone voice'],
+    [150, 1e9, 'tenor', 'Ténor', 'tenor voice'],
+  ],
+  female: [
+    [0, 235, 'alto', 'Alto (grave)', 'low alto voice'],
+    [235, 320, 'mezzo', 'Mezzo', 'mezzo-soprano voice'],
+    [320, 1e9, 'soprano', 'Soprano (aiguë)', 'high soprano voice'],
+  ],
+};
+
+/**
+ * Décrit la voix détectée : tessiture, étendue, vibrato, grain (rauque / soufflé),
+ * couleur (sombre / brillante), manière de chanter. Renvoie des descripteurs pour Suno.
+ */
+function voicePortrait({ pf, aper, runs, pSec, gender, bands, NB, fps, frames }) {
+  const g = gender || 'female';
+  const all = [];
+  for (const [a, b] of runs) for (let i = a; i < b; i++) all.push(pf[i]);
+  all.sort((x, y) => x - y);
+  const q = (p) => all[Math.min(all.length - 1, Math.floor(p * all.length))];
+  const med = q(0.5), lo = q(0.1), hi = q(0.9);
+  const rangeSt = 12 * Math.log2(hi / lo);
+
+  // Vibrato, irrégularité (grain), longueur des traits.
+  let vibRuns = 0, longRuns = 0;
+  const depths = [];
+  let jitAcc = 0, jitN = 0, aperAcc = 0, aperN = 0;
+  const lens = [];
+  for (const [a, b] of runs) {
+    const n = b - a;
+    lens.push(n * pSec);
+    const c = new Float64Array(n);
+    for (let i = 0; i < n; i++) c[i] = 1200 * Math.log2(pf[a + i] / med);
+    for (let i = 0; i < n; i++) { aperAcc += aper[a + i]; aperN++; }
+    for (let i = 2; i < n; i++) {
+      const d2 = c[i] - 2 * c[i - 1] + c[i - 2];
+      jitAcc += d2 * d2;
+      jitN++;
+    }
+    if (n * pSec < 0.35) continue;
+    longRuns++;
+    // Résidu autour d'une moyenne glissante d'environ 0,3 s : il ne reste que les oscillations.
+    const w = Math.max(2, Math.round(0.15 / pSec));
+    const r = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      let m = 0, k = 0;
+      for (let j = Math.max(0, i - w); j <= Math.min(n - 1, i + w); j++) { m += c[j]; k++; }
+      r[i] = c[i] - m / k;
+    }
+    let e0 = 0;
+    for (let i = 0; i < n; i++) e0 += r[i] * r[i];
+    if (e0 <= 0) continue;
+    let best = 0;
+    for (let lag = Math.round(1 / 8 / pSec); lag <= Math.round(1 / 4 / pSec); lag++) {
+      let s = 0;
+      for (let i = lag; i < n; i++) s += r[i] * r[i - lag];
+      best = Math.max(best, s / e0);
+    }
+    if (best > 0.35) {
+      vibRuns++;
+      depths.push(2 * Math.SQRT2 * Math.sqrt(e0 / n));
+    }
+  }
+  const jitter = jitN ? Math.sqrt(jitAcc / jitN) : 0; // cents
+  const aperMean = aperN ? aperAcc / aperN : 0;
+  depths.sort((x, y) => x - y);
+  const vibShare = longRuns ? vibRuns / longRuns : 0;
+  const vibDepth = depths.length ? depths[depths.length >> 1] : 0;
+  lens.sort((x, y) => x - y);
+  const medLen = lens.length ? lens[lens.length >> 1] : 0;
+
+  // Couleur : spectre des moments chantés comparé aux moments sans voix (pour retirer la couleur du mix).
+  const isVocal = new Uint8Array(frames);
+  for (const [a, b] of runs) {
+    for (let f = Math.floor(a * pSec * fps); f < Math.min(frames, Math.ceil(b * pSec * fps)); f++) isVocal[f] = 1;
+  }
+  const bandIdx = (hz) => Math.min(NB - 1, Math.max(0, Math.floor((Math.log(hz / 40) / Math.log(10000 / 40)) * NB)));
+  // Pente entre deux zones du spectre (dB), sur les images avec voix (want = 1) ou sans (0).
+  // Images assez fortes (on ignore les silences, qui fausseraient la comparaison).
+  let maxE = -Infinity;
+  const frameE = new Float32Array(frames);
+  for (let f = 0; f < frames; f++) {
+    let e = -Infinity;
+    for (let b = 0; b < NB; b++) e = Math.max(e, bands[f * NB + b]);
+    frameE[f] = e;
+    if (e > maxE) maxE = e;
+  }
+  const slope = (want, lo, hi) => {
+    let l = 0, h = 0, n = 0;
+    for (let f = 0; f < frames; f++) {
+      if (isVocal[f] !== want || frameE[f] < maxE - 35) continue;
+      for (let b = lo[0]; b <= lo[1]; b++) l += bands[f * NB + b];
+      for (let b = hi[0]; b <= hi[1]; b++) h += bands[f * NB + b];
+      n++;
+    }
+    return n ? { v: h / n / (hi[1] - hi[0] + 1) - l / n / (lo[1] - lo[0] + 1), n } : null;
+  };
+  const relative = (lo, hi) => {
+    const v = slope(1, lo, hi), o = slope(0, lo, hi);
+    // Sans assez de passages sans voix pour comparer, on ne conclut pas.
+    return v && o && o.n > 50 && v.n > 50 ? v.v - o.v : null;
+  };
+  // Souffle : bruit aigu (5–10 kHz) qui apparaît avec la voix. Voix seule (rien à comparer) :
+  // on regarde directement la part d'aigus dans la voix.
+  const breathLo = [bandIdx(300), bandIdx(3000)], breathHi = [bandIdx(5000), bandIdx(9900)];
+  let breathDelta = relative(breathLo, breathHi);
+  if (breathDelta == null) {
+    const v = slope(1, breathLo, breathHi);
+    if (v && v.n > 50) breathDelta = v.v + 33;
+  }
+
+  // ----- Traduction en mots -----
+  const traits = [];
+  const add = (id, text, fr, on = true) => traits.push({ id, text, fr, on });
+  const tess = tessituraFor(g, med);
+  add('tessitura', tess.en, tess.fr);
+  if (rangeSt > 14) add('range', 'wide vocal range', 'Grande étendue');
+  else if (rangeSt < 6) add('range', 'narrow, steady pitch range', 'Étendue réduite');
+  if (g === 'male' && hi > 330) add('falsetto', 'falsetto high notes', 'Voix de tête dans les aigus');
+  if (g === 'female' && hi > 650) add('belting', 'soaring high notes', 'Aigus puissants');
+
+  let texture;
+  // Parole ou rap (traits courts) : l'intonation bouge vite, on exige plus d'irrégularité.
+  const rasped = jitter > (medLen < 0.25 ? 16 : 11.5);
+  if (rasped) texture = ['raspy', 'raspy, gritty voice', 'Rauque, éraillée'];
+  else if (breathDelta != null && breathDelta > 3) texture = ['breathy', 'breathy, airy voice', 'Soufflée, aérienne'];
+  else if (jitter > 10.5) texture = ['husky', 'husky voice', 'Voilée'];
+  else texture = ['clear', 'clear, smooth voice', 'Claire, lisse'];
+  add('texture', texture[1], texture[2]);
+
+  add('warm', 'warm, dark vocal tone', 'Timbre chaud, sombre', false);
+  add('bright', 'bright, forward vocal tone', 'Timbre brillant, en avant', false);
+
+  if (vibShare > 0.5 && vibDepth > 70) add('vibrato', 'wide vibrato', 'Vibrato large');
+  else if (vibShare > 0.3) add('vibrato', 'subtle vibrato', 'Léger vibrato');
+  else if (longRuns > 3) add('vibrato', 'straight tone, no vibrato', 'Sans vibrato');
+
+  if (medLen < 0.2 && rangeSt < 9) add('delivery', 'rhythmic, rap-like delivery', 'Débit rythmé, proche du rap');
+  else if (medLen < 0.2) add('delivery', 'spoken, conversational delivery', 'Débit parlé, naturel');
+  else if (medLen > 0.45) add('delivery', 'sustained, melodic phrasing', 'Phrasé tenu, mélodique');
+  if (texture[0] === 'breathy' && medLen > 0.3) add('mood', 'intimate, soft delivery', 'Interprétation intime', false);
+  add('emotion', 'emotional delivery', 'Interprétation émouvante', false);
+  add('powerful', 'powerful, belting voice', 'Voix puissante', false);
+  add('autotune', 'autotuned vocals', 'Auto-tune', false);
+  add('double', 'layered, double-tracked vocals', 'Voix doublées', false);
+
+  return {
+    medianF0: med,
+    lowF0: lo,
+    highF0: hi,
+    rangeSemitones: rangeSt,
+    vibratoShare: vibShare,
+    vibratoDepth: vibDepth,
+    jitter,
+    aperiodicity: aperMean,
+    breathDelta,
+    phraseSeconds: medLen,
+    traits,
+  };
 }
