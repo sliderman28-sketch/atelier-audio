@@ -3,7 +3,7 @@ import { processVoiceChannel } from './dsp/voice.js';
 import { denoiseChannel } from './dsp/denoise.js';
 
 self.onmessage = (e) => {
-  const { id, kind = 'voice', input, sampleRate, params, channelIndex } = e.data;
+  const { id, kind = 'voice', input, mono, sampleRate, params, channelIndex } = e.data;
   try {
     let last = 0;
     const report = (f) => {
@@ -14,7 +14,7 @@ self.onmessage = (e) => {
     };
     const out = kind === 'denoise'
       ? denoiseChannel(input, sampleRate, params.strength, null, report)
-      : processVoiceChannel(input, sampleRate, params, channelIndex, report);
+      : processVoiceChannel(input, sampleRate, params, channelIndex, report, mono || input);
     self.postMessage({ id, type: 'done', output: out }, [out.buffer]);
   } catch (err) {
     self.postMessage({ id, type: 'error', message: String((err && err.message) || err) });

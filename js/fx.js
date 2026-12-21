@@ -1,5 +1,5 @@
 // Effets audio : définitions et calculs.
-import { finishLevels, DEFAULT_VOICE } from './dsp/voice.js';
+import { finishLevels, DEFAULT_VOICE, monoMix } from './dsp/voice.js';
 
 // ---------- Moteur de voix dans des workers (un par canal, en parallèle) ----------
 
@@ -16,6 +16,7 @@ export function runVoice(channels, sampleRate, params, onprogress) {
 /** Lance un traitement par canal dans des workers en parallèle. */
 export function runWorkers(kind, channels, sampleRate, params, onprogress, finish = (out) => out) {
   const workers = [];
+  const mono = kind === 'voice' && channels.length > 1 ? monoMix(channels) : null;
   const progress = channels.map(() => 0);
   let cancelled = false;
   const promise = Promise.all(channels.map((ch, c) => new Promise((resolve, reject) => {
@@ -41,7 +42,13 @@ export function runWorkers(kind, channels, sampleRate, params, onprogress, finis
       reject(new Error(e.message || 'Erreur de traitement'));
     };
     const input = Float32Array.from(ch);
-    w.postMessage({ id, kind, input, sampleRate, params, channelIndex: c }, [input.buffer]);
+    const msg = { id, kind, input, sampleRate, params, channelIndex: c };
+    const transfer = [input.buffer];
+    if (kind === 'voice' && channels.length > 1) {
+      msg.mono = Float32Array.from(mono);
+      transfer.push(msg.mono.buffer);
+    }
+    w.postMessage(msg, transfer);
   }))).then((out) => {
     if (cancelled) throw new DOMException('Annulé', 'AbortError');
     return finish(out);
@@ -115,34 +122,74 @@ export function resample(channels, rate) {
   });
 }
 
-/** Égaliseur 3 bandes, rendu par le moteur audio du navigateur. */
-export async function equalize(channels, sampleRate, { bass, mid, treble }) {
-  const n = channels[0].length;
-  const Offline = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-  const ctx = new Offline(channels.length, n, sampleRate);
-  const buf = ctx.createBuffer(channels.length, n, sampleRate);
-  channels.forEach((ch, i) => buf.copyToChannel(ch, i));
-  const src = ctx.createBufferSource();
-  src.buffer = buf;
-  const low = ctx.createBiquadFilter();
-  low.type = 'lowshelf';
-  low.frequency.value = 200;
-  low.gain.value = bass;
-  const peaking = ctx.createBiquadFilter();
-  peaking.type = 'peaking';
-  peaking.frequency.value = 1000;
-  peaking.Q.value = 0.8;
-  peaking.gain.value = mid;
-  const high = ctx.createBiquadFilter();
-  high.type = 'highshelf';
-  high.frequency.value = 4000;
-  high.gain.value = treble;
-  src.connect(low).connect(peaking).connect(high).connect(ctx.destination);
-  src.start();
-  const rendered = await ctx.startRendering();
-  const out = [];
-  for (let c = 0; c < rendered.numberOfChannels; c++) out.push(Float32Array.from(rendered.getChannelData(c)));
-  // Évite la saturation si on a beaucoup monté une bande.
+/** Bandes de l'égaliseur : fréquence, type de filtre, largeur. */
+export const EQ_BANDS = [
+  { id: 'sub', f: 70, type: 'lowshelf' },
+  { id: 'bass', f: 200, type: 'peaking', q: 0.9 },
+  { id: 'mid', f: 900, type: 'peaking', q: 0.9 },
+  { id: 'presence', f: 3000, type: 'peaking', q: 0.9 },
+  { id: 'air', f: 9000, type: 'highshelf' },
+];
+
+/** Coefficients d'un filtre biquad (formules de R. Bristow-Johnson). */
+function biquad(type, f, q, db, sr) {
+  const A = 10 ** (db / 40);
+  const w = (2 * Math.PI * Math.min(f, sr * 0.45)) / sr;
+  const cw = Math.cos(w);
+  const sw = Math.sin(w);
+  let b0, b1, b2, a0, a1, a2;
+  if (type === 'peaking') {
+    const al = sw / (2 * q);
+    b0 = 1 + al * A; b1 = -2 * cw; b2 = 1 - al * A;
+    a0 = 1 + al / A; a1 = -2 * cw; a2 = 1 - al / A;
+  } else {
+    const al = (sw / 2) * Math.SQRT2; // pente « douce » (S = 1)
+    const sq = 2 * Math.sqrt(A) * al;
+    if (type === 'lowshelf') {
+      b0 = A * ((A + 1) - (A - 1) * cw + sq); b1 = 2 * A * ((A - 1) - (A + 1) * cw); b2 = A * ((A + 1) - (A - 1) * cw - sq);
+      a0 = (A + 1) + (A - 1) * cw + sq; a1 = -2 * ((A - 1) + (A + 1) * cw); a2 = (A + 1) + (A - 1) * cw - sq;
+    } else {
+      b0 = A * ((A + 1) + (A - 1) * cw + sq); b1 = -2 * A * ((A - 1) + (A + 1) * cw); b2 = A * ((A + 1) + (A - 1) * cw - sq);
+      a0 = (A + 1) - (A - 1) * cw + sq; a1 = 2 * ((A - 1) - (A + 1) * cw); a2 = (A + 1) - (A - 1) * cw - sq;
+    }
+  }
+  return [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0];
+}
+
+/** Gain (en dB) de l'égaliseur à une fréquence donnée : sert à dessiner la courbe. */
+export function eqResponse(values, f, sr = 44100) {
+  let db = 0;
+  const w = (2 * Math.PI * f) / sr;
+  for (const band of EQ_BANDS) {
+    const g = values[band.id] || 0;
+    if (!g) continue;
+    const [b0, b1, b2, a1, a2] = biquad(band.type, band.f, band.q || 0.7, g, sr);
+    // |H(e^jw)|
+    const cr = (c0, c1, c2) => [c0 + c1 * Math.cos(-w) + c2 * Math.cos(-2 * w), c1 * Math.sin(-w) + c2 * Math.sin(-2 * w)];
+    const [nr, ni] = cr(b0, b1, b2);
+    const [dr, di] = cr(1, a1, a2);
+    db += 10 * Math.log10((nr * nr + ni * ni) / (dr * dr + di * di));
+  }
+  return db;
+}
+
+/** Égaliseur 5 bandes, calculé directement (ne dépend pas du moteur audio du navigateur). */
+export function equalize(channels, sampleRate, values) {
+  const filters = EQ_BANDS.filter((b) => values[b.id]).map((b) => biquad(b.type, b.f, b.q || 0.7, values[b.id], sampleRate));
+  const out = channels.map((ch) => {
+    const y = Float32Array.from(ch);
+    for (const [b0, b1, b2, a1, a2] of filters) {
+      let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+      for (let i = 0; i < y.length; i++) {
+        const x = y[i];
+        const v = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+        x2 = x1; x1 = x; y2 = y1; y1 = v;
+        y[i] = v;
+      }
+    }
+    return y;
+  });
+  // Évite la saturation : on ne baisse le volume que si c'est nécessaire.
   const p = peak(out);
   if (p > 0.99) for (const ch of out) for (let i = 0; i < ch.length; i++) ch[i] *= 0.99 / p;
   return out;
@@ -204,12 +251,26 @@ export const EFFECTS = [
     name: 'Égaliseur',
     icon: '≋',
     hint: 'Graves, médiums, aigus',
+    curve: true,
+    note: 'Le haut-parleur de l’iPhone ne restitue presque pas les basses : écoutez au casque pour juger les graves.',
     params: [
-      { id: 'bass', label: 'Graves', min: -12, max: 12, step: 0.5, value: 0, unit: 'dB', signed: true },
-      { id: 'mid', label: 'Médiums', min: -12, max: 12, step: 0.5, value: 0, unit: 'dB', signed: true },
-      { id: 'treble', label: 'Aigus', min: -12, max: 12, step: 0.5, value: 0, unit: 'dB', signed: true },
+      { id: 'sub', label: 'Basses profondes · 70 Hz', min: -15, max: 15, step: 0.5, value: 0, unit: 'dB', signed: true },
+      { id: 'bass', label: 'Graves · 200 Hz', min: -15, max: 15, step: 0.5, value: 0, unit: 'dB', signed: true },
+      { id: 'mid', label: 'Médiums · 900 Hz', min: -15, max: 15, step: 0.5, value: 0, unit: 'dB', signed: true },
+      { id: 'presence', label: 'Présence · 3 kHz', min: -15, max: 15, step: 0.5, value: 0, unit: 'dB', signed: true },
+      { id: 'air', label: 'Brillance · 9 kHz', min: -15, max: 15, step: 0.5, value: 0, unit: 'dB', signed: true },
     ],
-    process: (ch, sr, v) => ({ promise: equalize(ch, sr, v), cancel() {} }),
+    presets: [
+      { name: 'À plat', values: { sub: 0, bass: 0, mid: 0, presence: 0, air: 0 } },
+      { name: 'Voix plus claire', values: { sub: -6, bass: -2, mid: 0, presence: 5, air: 3 } },
+      { name: 'Voix plus chaude', values: { sub: 0, bass: 4, mid: 0, presence: -2, air: -3 } },
+      { name: 'Plus de basses', values: { sub: 8, bass: 4, mid: 0, presence: 0, air: 0 } },
+      { name: 'Moins de basses', values: { sub: -12, bass: -6, mid: 0, presence: 0, air: 0 } },
+      { name: 'Plus brillant', values: { sub: 0, bass: 0, mid: 0, presence: 3, air: 8 } },
+      { name: 'Étouffé', values: { sub: 0, bass: 2, mid: 0, presence: -10, air: -15 } },
+      { name: 'Creusé (musique)', values: { sub: 5, bass: 2, mid: -5, presence: 2, air: 5 } },
+    ],
+    process: (ch, sr, v) => done(equalize(ch, sr, v)),
   },
   {
     id: 'denoise',
@@ -233,7 +294,7 @@ export const EFFECTS = [
 
 export const VOICE_SLIDERS = [
   { id: 'pitch', label: 'Hauteur', left: 'Grave', right: 'Aiguë', min: -12, max: 12, step: 0.5, unit: ' dt', signed: true },
-  { id: 'formant', label: 'Corps', left: 'Large', right: 'Fine', min: -12, max: 12, step: 0.5, unit: ' dt', signed: true },
+  { id: 'formant', label: 'Corps', left: 'Large', right: 'Fine', min: -8, max: 8, step: 0.25, unit: ' dt', signed: true },
   { id: 'grain', label: 'Grain', left: 'Lisse', right: 'Rauque', min: 0, max: 1, step: 0.01, pct: true },
   { id: 'breath', label: 'Souffle', left: 'Claire', right: 'Voilée', min: 0, max: 1, step: 0.01, pct: true },
 ];
@@ -245,15 +306,15 @@ export const VOICE_SLIDERS_MORE = [
 
 export const VOICE_PRESETS = [
   { group: 'Type de voix', name: 'Naturelle', values: {} },
-  { group: 'Type de voix', name: 'Homme', values: { pitch: -4, formant: -3 } },
-  { group: 'Type de voix', name: 'Femme', values: { pitch: 4, formant: 3 } },
-  { group: 'Type de voix', name: 'Enfant', values: { pitch: 7, formant: 5, warmth: -0.2 } },
-  { group: 'Type de voix', name: 'Âgée', values: { pitch: -1, formant: -1, grain: 0.35, breath: 0.25 } },
-  { group: 'Type de voix', name: 'Géant', values: { pitch: -10, formant: -7, warmth: 0.5 } },
-  { group: 'Type de voix', name: 'Lutin', values: { pitch: 10, formant: 7 } },
-  { group: 'Personnages', name: 'Robot', values: { robot: true, drive: 0.2 } },
-  { group: 'Personnages', name: 'Monstre', values: { pitch: -8, formant: -6, grain: 0.6, drive: 0.3 } },
-  { group: 'Personnages', name: 'Alien', values: { pitch: 3, formant: -4, ring: 80, ringMix: 0.5 } },
+  { group: 'Type de voix', name: 'Homme', values: { pitch: -5, formant: -2.5 } },
+  { group: 'Type de voix', name: 'Femme', values: { pitch: 5, formant: 2.5 } },
+  { group: 'Type de voix', name: 'Enfant', values: { pitch: 8, formant: 4 } },
+  { group: 'Type de voix', name: 'Âgée', values: { pitch: -1, formant: -0.5, grain: 0.45, breath: 0.15 } },
+  { group: 'Type de voix', name: 'Géant', values: { pitch: -9, formant: -5, warmth: 0.3 } },
+  { group: 'Type de voix', name: 'Lutin', values: { pitch: 10, formant: 6 } },
+  { group: 'Personnages', name: 'Robot', values: { robot: true, drive: 0.15 } },
+  { group: 'Personnages', name: 'Monstre', values: { pitch: -7, formant: -4, grain: 0.7, drive: 0.2 } },
+  { group: 'Personnages', name: 'Alien', values: { pitch: 3, formant: -3, ring: 80, ringMix: 0.5 } },
   { group: 'Personnages', name: 'Chuchotement', values: { breath: 1 } },
   { group: 'Personnages', name: 'Radio', values: { lowCut: 400, highCut: 3500, drive: 0.35, nasal: 0.3 } },
   { group: 'Personnages', name: 'Téléphone', values: { lowCut: 300, highCut: 3400, drive: 0.15 } },

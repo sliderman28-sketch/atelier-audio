@@ -1,7 +1,7 @@
 // Panneaux « Voix » et « Effets » : réglages, aperçu en boucle, application.
 import {
   EFFECTS, VOICE_SLIDERS, VOICE_SLIDERS_MORE, VOICE_PRESETS,
-  loadUserPresets, saveUserPresets, voiceProcess,
+  loadUserPresets, saveUserPresets, voiceProcess, eqResponse,
 } from './fx.js';
 import { DEFAULT_VOICE } from './dsp/voice.js';
 import { getAudioContext } from './player.js';
@@ -21,6 +21,42 @@ function formatValue(def, v) {
   const decimals = def.step < 0.1 ? 2 : def.step < 1 ? 1 : 0;
   const n = Number(v).toFixed(decimals).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '').replace('.', ',');
   return `${def.signed && v > 0 ? '+' : ''}${n}${def.unit ? ` ${def.unit.trim()}` : ''}`;
+}
+
+/** Dessine la courbe de l'égaliseur (de 20 Hz à 20 kHz, ±15 dB). */
+function drawEqCurve(canvas, values, sr) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth || 300;
+  const h = canvas.clientHeight || 90;
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  const g = canvas.getContext('2d');
+  g.scale(dpr, dpr);
+  const css = getComputedStyle(canvas);
+  const accent = css.getPropertyValue('--accent').trim() || '#ff8a3d';
+  const muted = css.getPropertyValue('--muted').trim() || '#888';
+  const fx = (f) => (Math.log10(f / 20) / 3) * w;
+  const fy = (db) => h / 2 - (db / 16) * (h / 2);
+  g.strokeStyle = muted;
+  g.globalAlpha = 0.35;
+  g.lineWidth = 1;
+  g.font = '10px -apple-system, system-ui, sans-serif';
+  g.fillStyle = muted;
+  for (const [f, label] of [[100, '100'], [1000, '1k'], [10000, '10k']]) {
+    g.beginPath(); g.moveTo(fx(f), 0); g.lineTo(fx(f), h); g.stroke();
+    g.fillText(label, fx(f) + 3, h - 4);
+  }
+  g.beginPath(); g.moveTo(0, fy(0)); g.lineTo(w, fy(0)); g.stroke();
+  g.globalAlpha = 1;
+  g.strokeStyle = accent;
+  g.lineWidth = 2.5;
+  g.beginPath();
+  for (let x = 0; x <= w; x += 2) {
+    const f = 20 * 10 ** ((3 * x) / w);
+    const y = fy(Math.max(-16, Math.min(16, eqResponse(values, f, sr))));
+    if (x === 0) g.moveTo(x, y); else g.lineTo(x, y);
+  }
+  g.stroke();
 }
 
 function sliderHtml(def, value) {
@@ -523,9 +559,12 @@ export class Panels {
         <button type="button" class="btn icon small" data-close aria-label="Fermer">✕</button>
       </div>
       <p class="sheet-sub">S’applique à ${esc(this._range(effect).label)}</p>
+      ${effect.presets ? `<div class="chips fx-presets">${effect.presets.map((p) => `<button type="button" class="chip" data-fx-preset="${esc(p.name)}">${esc(p.name)}</button>`).join('')}</div>` : ''}
+      ${effect.curve ? '<canvas class="eq-curve" data-curve></canvas>' : ''}
       <div class="sliders">${(effect.params || []).map((d) => sliderHtml(d, values[d.id])).join('')}</div>
       ${(effect.toggles || []).map((t) => `
         <label class="toggle"><input type="checkbox" data-toggle="${t.id}" ${values[t.id] ? 'checked' : ''}><span>${esc(t.label)}</span></label>`).join('')}
+      ${effect.note ? `<p class="sheet-sub">${esc(effect.note)}</p>` : ''}
       <div class="sheet-foot">
       <div class="preview-bar">
         <button type="button" class="btn" data-preview>▶ Écouter un extrait</button>
@@ -540,12 +579,32 @@ export class Panels {
     const process = (ch, sr, onp) => effect.process(ch, sr, values, onp);
     this._setupPreview(process);
     d.querySelector('[data-back]').addEventListener('click', () => this.openEffects());
+    const curve = d.querySelector('[data-curve]');
+    const drawCurve = () => curve && drawEqCurve(curve, values, this.host.track().sampleRate);
+    drawCurve();
+    const syncSliders = () => {
+      for (const def of effect.params || []) {
+        const row = d.querySelector(`.slider[data-id="${def.id}"]`);
+        row.querySelector('input').value = values[def.id];
+        row.querySelector('output').textContent = formatValue(def, values[def.id]);
+      }
+    };
+    d.querySelectorAll('[data-fx-preset]').forEach((btn) => btn.addEventListener('click', () => {
+      const preset = effect.presets.find((p) => p.name === btn.dataset.fxPreset);
+      Object.assign(values, preset.values);
+      d.querySelectorAll('[data-fx-preset]').forEach((b) => b.classList.toggle('on', b === btn));
+      syncSliders();
+      drawCurve();
+      this._schedulePreview();
+    }));
     d.querySelectorAll('.slider input').forEach((input) => {
       input.addEventListener('input', () => {
         const id = input.closest('.slider').dataset.id;
         const def = effect.params.find((x) => x.id === id);
         values[id] = Number(input.value);
         input.closest('.slider').querySelector('output').textContent = formatValue(def, values[id]);
+        d.querySelectorAll('[data-fx-preset]').forEach((b) => b.classList.remove('on'));
+        drawCurve();
         this._schedulePreview();
       });
     });

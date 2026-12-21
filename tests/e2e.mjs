@@ -128,7 +128,7 @@ try {
   await page.tap('#btn-voice');
   await page.waitForSelector('#fx-dialog[open] .chip');
   await page.tap('.chip[data-preset="Homme"]');
-  assert.equal(await page.inputValue('.slider[data-id="pitch"] input'), '-4', 'le préréglage règle la hauteur');
+  assert.equal(await page.inputValue('.slider[data-id="pitch"] input'), '-5', 'le préréglage règle la hauteur');
   await page.tap('[data-preview]');
   await page.waitForFunction(() => atelier.panels.preview.playing, null, { timeout: 15000 });
   // Bouger un curseur pendant l'écoute : l'aperçu se recalcule sans s'arrêter.
@@ -176,7 +176,10 @@ try {
 
   await page.tap('#btn-fx');
   await page.tap('[data-fx="eq"]');
+  await page.locator('[data-fx-preset="Voix plus claire"]').tap();
+  assert.equal(await page.locator('.slider[data-id="presence"] input').inputValue(), '5', 'le préréglage règle les curseurs');
   await page.locator('.slider[data-id="bass"] input').fill('6');
+  await page.screenshot({ path: `${shots}/18-egaliseur.png` });
   await page.tap('[data-apply]');
   await page.waitForFunction(() => atelier.state.track.undoStack.at(-1)?.label === 'Égaliseur', null, { timeout: 15000 });
 

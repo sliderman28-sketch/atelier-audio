@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { processVoice } from '../js/dsp/voice.js';
 import { FFT } from '../js/dsp/fft.js';
+import { analyzePitch, psolaChannel } from '../js/dsp/psola.js';
 
 const SR = 44100;
 
@@ -66,18 +67,50 @@ test('FFT aller-retour', () => {
   for (let i = 0; i < 16; i++) assert.ok(Math.abs(re[i] - orig[i]) < 1e-9);
 });
 
-test('hauteur +12 demi-tons : 440 Hz devient 880 Hz', () => {
-  const [out] = processVoice([sine(440)], SR, { pitch: 12 });
+/** Hauteur médiane mesurée (YIN) sur les passages voisés. */
+function medianF0(x) {
+  const a = analyzePitch(x, SR);
+  const f = [...a.periods].filter((_, i) => a.voiced[i]).map((T) => SR / T).sort((p, q) => p - q);
+  return f[f.length >> 1];
+}
+
+test('hauteur +12 demi-tons : une voix à 150 Hz passe à 300 Hz', () => {
+  const [out] = processVoice([vowel(150)], SR, { pitch: 12 });
   assert.equal(out.length, SR);
-  const f = peakFreq(out);
-  assert.ok(Math.abs(f - 880) < 10, `${f.toFixed(1)} Hz`);
+  const f = medianF0(out);
+  assert.ok(Math.abs(f - 300) < 6, `${f.toFixed(1)} Hz`);
 });
 
 test('hauteur -5 demi-tons', () => {
-  const [out] = processVoice([sine(440)], SR, { pitch: -5 });
-  const f = peakFreq(out);
-  const expected = 440 * 2 ** (-5 / 12);
-  assert.ok(Math.abs(f - expected) < 10, `${f.toFixed(1)} Hz au lieu de ${expected.toFixed(1)}`);
+  const [out] = processVoice([vowel(220)], SR, { pitch: -5 });
+  const f = medianF0(out);
+  const expected = 220 * 2 ** (-5 / 12);
+  assert.ok(Math.abs(f - expected) < 5, `${f.toFixed(1)} Hz au lieu de ${expected.toFixed(1)}`);
+});
+
+test('robot : voix monocorde', () => {
+  const n = SR;
+  const x = new Float32Array(n);
+  // Voix qui glisse de 120 à 240 Hz
+  let ph = 0;
+  for (let i = 0; i < n; i++) {
+    const f0 = 120 + 120 * (i / n);
+    ph += (2 * Math.PI * f0) / SR;
+    for (let h = 1; h < 20; h++) x[i] += (0.3 / h) * Math.sin(h * ph);
+  }
+  const [out] = processVoice([x], SR, { robot: true });
+  const a = analyzePitch(out, SR);
+  const f = [...a.periods].filter((_, i) => a.voiced[i]).map((T) => SR / T).sort((p, q) => p - q);
+  const lo = f[Math.floor(f.length * 0.1)], hi = f[Math.floor(f.length * 0.9)];
+  assert.ok(hi - lo < 8, `de ${lo.toFixed(0)} à ${hi.toFixed(0)} Hz`);
+});
+
+test('PSOLA sans modification : reconstruction fidèle', () => {
+  const x = vowel(180);
+  const out = psolaChannel(x, SR, analyzePitch(x, SR), {});
+  let e = 0, s = 0;
+  for (let i = 4000; i < x.length - 4000; i++) { e += (out[i] - x[i]) ** 2; s += x[i] ** 2; }
+  assert.ok(10 * Math.log10(s / e) > 25, `${(10 * Math.log10(s / e)).toFixed(1)} dB`);
 });
 
 test('tempo ×2 : deux fois plus court, même note', () => {
@@ -144,4 +177,20 @@ test('stéréo, chuchotement, robot, grain : pas de NaN ni de saturation', () =>
       for (const x of ch) assert.ok(Number.isFinite(x) && Math.abs(x) <= 1, JSON.stringify(p));
     }
   }
+});
+
+test('égaliseur : la bande Présence monte 3 kHz sans toucher 100 Hz', async () => {
+  globalThis.window ??= {};
+  const { equalize, eqResponse } = await import('../js/fx.js');
+  const rms = (x) => Math.sqrt(x.slice(4000).reduce((s, v) => s + v * v, 0) / (x.length - 4000));
+  const tone = (f) => { const a = new Float32Array(SR / 2); for (let i = 0; i < a.length; i++) a[i] = 0.05 * Math.sin((2 * Math.PI * f * i) / SR); return a; };
+  const [hi] = equalize([tone(3000)], SR, { presence: 12 });
+  const [lo] = equalize([tone(100)], SR, { presence: 12 });
+  const gHi = 20 * Math.log10(rms(hi) / rms(tone(3000)));
+  const gLo = 20 * Math.log10(rms(lo) / rms(tone(100)));
+  assert.ok(Math.abs(gHi - 12) < 0.5, `3 kHz : ${gHi.toFixed(1)} dB`);
+  assert.ok(Math.abs(gLo) < 0.5, `100 Hz : ${gLo.toFixed(1)} dB`);
+  assert.ok(Math.abs(eqResponse({ presence: 12 }, 3000, SR) - 12) < 0.1);
+  const [sub] = equalize([tone(40)], SR, { sub: -12 });
+  assert.ok(20 * Math.log10(rms(sub) / rms(tone(40))) < -9, 'basses profondes coupées');
 });

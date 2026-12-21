@@ -10,6 +10,7 @@
 // souffle, colorer le timbre, puis reconstruire le son.
 
 import { FFT } from './fft.js';
+import { analyzePitch, psolaChannel } from './psola.js';
 
 export const DEFAULT_VOICE = Object.freeze({
   pitch: 0, // demi-tons, hauteur de la note
@@ -247,11 +248,43 @@ function timeEffects(data, sr, p, seed) {
   }
 }
 
-/** Transforme un seul canal (utilisé par les workers, un par canal). */
-export function processVoiceChannel(input, sr, params, channelIndex = 0, onprogress) {
+/** La transformation touche-t-elle la hauteur ou le corps de la voix ? */
+function wantsPsola(p) {
+  return p.pitch !== 0 || p.formant !== 0 || p.robot || p.grain > 0;
+}
+
+/**
+ * Transforme un seul canal (utilisé par les workers, un par canal).
+ * mono : mélange de tous les canaux, pour que l'analyse de la voix soit la même partout.
+ */
+export function processVoiceChannel(input, sr, params, channelIndex = 0, onprogress, mono = input) {
   const p = { ...DEFAULT_VOICE, ...params };
-  const data = needsSpectral(p) ? spectralChannel(input, sr, p, 1234 + channelIndex, onprogress) : Float32Array.from(input);
-  if (p.grain > 0 || p.drive > 0 || p.ring > 0) timeEffects(data, sr, p, 99 + channelIndex);
+  let data;
+  let grainDone = false;
+  if (wantsPsola(p)) {
+    // Voix parlée ou chantée : PSOLA, bien plus naturel. Musique (peu de passages
+    // périodiques) : on garde le vocodeur de phase.
+    const analysis = analyzePitch(mono, sr);
+    if (analysis.voicedRatio >= 0.3) {
+      const report = onprogress && ((f) => onprogress(f * 0.6));
+      data = psolaChannel(input, sr, analysis, {
+        pitch: 2 ** (p.pitch / 12),
+        formant: 2 ** (p.formant / 12),
+        tempo: p.tempo,
+        robot: p.robot ? 110 * 2 ** (p.pitch / 12) : 0,
+        grain: p.grain,
+        seed: 4321,
+      }, report);
+      grainDone = true;
+      const color = { ...p, pitch: 0, formant: 0, tempo: 1, robot: false };
+      if (needsSpectral(color)) {
+        data = spectralChannel(data, sr, color, 1234 + channelIndex, onprogress && ((f) => onprogress(0.6 + f * 0.4)));
+      }
+    }
+  }
+  if (!data) data = needsSpectral(p) ? spectralChannel(input, sr, p, 1234 + channelIndex, onprogress) : Float32Array.from(input);
+  const q = grainDone ? { ...p, grain: 0 } : p;
+  if (q.grain > 0 || q.drive > 0 || q.ring > 0) timeEffects(data, sr, q, 99 + channelIndex);
   return data;
 }
 
@@ -275,7 +308,17 @@ export function finishLevels(inputs, outputs, params) {
  * onprogress reçoit une valeur entre 0 et 1.
  */
 export function processVoice(channels, sr, params, onprogress) {
+  const mono = monoMix(channels);
   const out = channels.map((ch, c) =>
-    processVoiceChannel(ch, sr, params, c, (f) => onprogress && onprogress((c + f) / channels.length)));
+    processVoiceChannel(ch, sr, params, c, (f) => onprogress && onprogress((c + f) / channels.length), mono));
   return finishLevels(channels, out, params);
+}
+
+/** Mélange mono de plusieurs canaux. */
+export function monoMix(channels) {
+  if (channels.length === 1) return channels[0];
+  const n = channels[0].length;
+  const out = new Float32Array(n);
+  for (const ch of channels) for (let i = 0; i < n; i++) out[i] += ch[i] / channels.length;
+  return out;
 }

@@ -12,7 +12,7 @@
 - Lecture, lecture de la sélection, lecture en boucle.
 - Export en MP3 (128, 192 ou 320 kb/s) ou WAV, du fichier entier ou de la sélection, puis partage (AirDrop, Messages, Fichiers…).
 - **Panneau Voix** : préréglages (homme, femme, enfant, âgée, géant, lutin, robot, monstre, alien, chuchotement, radio, téléphone, mégaphone), curseurs Hauteur, Corps, Grain, Souffle, Chaleur et Nasal, aperçu en boucle mis à jour en direct, comparaison avant/après, réglages personnels enregistrés.
-- **Effets** : fondu d’entrée et de sortie, normaliser, volume, vitesse (avec ou sans changement de hauteur), égaliseur 3 bandes, inverser.
+- **Effets** : fondu d’entrée et de sortie, normaliser, volume, vitesse (avec ou sans changement de hauteur), égaliseur 5 bandes avec courbe et préréglages (voix plus claire, plus de basses…), inverser.
 - **Silences** : raccourcir les blancs trop longs, ou découper le fichier en plusieurs morceaux exportés d’un coup ; seuil réglé automatiquement d’après le bruit de fond.
 - **Réduire le bruit** (souffle, ronflement) : l’app mesure le bruit de fond puis l’atténue, avec un réglage de force.
 - **Enregistrer au micro**, puis ouvrir l’enregistrement comme nouveau projet ou l’insérer au curseur.
@@ -55,7 +55,8 @@ npm run e2e        # test de bout en bout dans Chromium, écran d’iPhone (Play
 | `js/waveform.js` | Dessin de la forme d’onde et gestes tactiles |
 | `js/player.js` | Lecture par petits morceaux (économe en mémoire sur iPhone) |
 | `js/mp4audio.js` | Extraction de la piste AAC des fichiers MP4/MOV (vidéos de l’iPhone) |
-| `js/dsp/voice.js` | Moteur de voix : vocodeur de phase qui sépare la hauteur (harmoniques) du timbre (enveloppe des formants, par cepstre) ; sert aussi au changement de tempo |
+| `js/dsp/psola.js` | Moteur de voix principal (PSOLA) : repère chaque période de la voix et recolle des grains, pour changer hauteur et corps sans effet métallique ; grain rauque par irrégularités de période |
+| `js/dsp/voice.js` | Chaîne de la voix ; vocodeur de phase (pour la musique et le tempo) qui sépare la hauteur (harmoniques) du timbre (enveloppe des formants, par cepstre) ; sert aussi au changement de tempo |
 | `js/dsp/fft.js` | Transformée de Fourier rapide |
 | `js/fx.js`, `js/fx-worker.js` | Catalogue des effets et préréglages ; calcul dans des workers, un par canal, en parallèle |
 | `js/panels.js` | Panneaux Voix et Effets, aperçu en boucle |
