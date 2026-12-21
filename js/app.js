@@ -2,6 +2,7 @@ import { Track } from './track.js';
 import { WaveView, formatTime } from './waveform.js';
 import { Player, getAudioContext } from './player.js';
 import { encodeWav, encodeMp3 } from './encoders.js';
+import { probeMp4, needsExtraction, extractAacAsAdts, leadingSkip } from './mp4audio.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -56,13 +57,42 @@ function attachTrack(track) {
   refresh();
 }
 
+function toChannels(audio, skipSeconds = 0) {
+  const skip = Math.min(Math.round(skipSeconds * audio.sampleRate), Math.max(0, audio.length - 1));
+  const channels = [];
+  for (let c = 0; c < audio.numberOfChannels; c++) {
+    const data = audio.getChannelData(c);
+    channels.push(skip ? data.slice(skip) : data);
+  }
+  return { channels, sampleRate: audio.sampleRate };
+}
+
+/**
+ * Décode un fichier audio, ou le son d'une vidéo.
+ * Les vidéos de l'iPhone (MOV/MP4) ont souvent une piste « audio spatial »
+ * illisible par le navigateur : on en extrait alors nous-mêmes la piste AAC.
+ */
 async function decodeFile(file) {
   const ctx = getAudioContext();
-  const data = await file.arrayBuffer();
-  const audio = await ctx.decodeAudioData(data);
-  const channels = [];
-  for (let c = 0; c < audio.numberOfChannels; c++) channels.push(audio.getChannelData(c));
-  return { channels, sampleRate: audio.sampleRate };
+  let info = null;
+  try {
+    info = await probeMp4(file);
+  } catch (err) {
+    console.warn('Analyse MP4 impossible :', err);
+  }
+  const extract = async () => {
+    busy('Extraction du son…');
+    const adts = await extractAacAsAdts(file, info);
+    return toChannels(await ctx.decodeAudioData(adts), leadingSkip(info));
+  };
+  if (needsExtraction(info)) return extract();
+  try {
+    return toChannels(await ctx.decodeAudioData(await file.arrayBuffer()));
+  } catch (err) {
+    // Dernier recours : extraire la piste AAC si le fichier en contient une.
+    if (info && info.tracks.some((t) => t.config)) return extract();
+    throw err;
+  }
 }
 
 async function openFile(file) {
@@ -78,7 +108,7 @@ async function openFile(file) {
     toast('Fichier ouvert');
   } catch (err) {
     console.error(err);
-    toast('Impossible de lire ce fichier audio');
+    toast('Impossible de lire ce fichier : format audio non pris en charge');
   } finally {
     idle();
   }

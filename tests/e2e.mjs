@@ -120,8 +120,14 @@ try {
   assert.ok(mp3[4] > 30000 && mp3[4] < 70000, `taille MP3 plausible pour 2 s à 192 kb/s (${mp3[4]})`);
   await page.screenshot({ path: `${shots}/6-export-fini.png` });
 
-  // Paysage
+  // Ouvrir une vidéo à deux pistes audio (dont une illisible, comme sur iPhone)
   await page.keyboard.press('Escape');
+  await page.setInputFiles('#file-input', 'tests/fixtures/video-deux-pistes.mov');
+  await page.waitForFunction(() => atelier.state.fileName === 'video-deux-pistes', null, { timeout: 15000 });
+  const secs = await page.evaluate(() => atelier.state.track.duration);
+  assert.ok(Math.abs(secs - 1) < 0.1, `le son de la vidéo est extrait (${secs.toFixed(3)} s)`);
+
+  // Paysage
   await page.setViewportSize({ width: 932, height: 430 });
   await page.waitForTimeout(200);
   await page.screenshot({ path: `${shots}/7-paysage.png` });

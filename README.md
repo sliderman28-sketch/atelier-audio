@@ -4,7 +4,7 @@
 
 ## Ce que fait la version actuelle (étape 1)
 
-- Ouvrir un fichier audio depuis l’app Fichiers (MP3, M4A, AAC, WAV, AIFF, CAF, FLAC…).
+- Ouvrir un fichier audio depuis l’app Fichiers (MP3, M4A, AAC, WAV, AIFF, CAF, FLAC…), ou une vidéo (MOV, MP4) pour en récupérer le son. Les vidéos de l’iPhone avec audio spatial sont prises en charge : l’app extrait elle-même la piste stéréo AAC.
 - Forme d’onde avec règle de temps et mini-carte de navigation.
 - Gestes : glisser un doigt pour sélectionner, toucher pour placer le curseur, pincer pour zoomer, glisser les ronds pour ajuster la sélection.
 - Couper, copier, coller, supprimer, rogner, remplacer par un silence, insérer un autre fichier.
@@ -47,6 +47,7 @@ npm run e2e        # test de bout en bout dans Chromium, écran d’iPhone (Play
 | `js/track.js` | Modèle d’édition non destructif : la piste est une liste de segments qui pointent vers l’audio d’origine. Couper ou annuler ne copie aucun échantillon. |
 | `js/waveform.js` | Dessin de la forme d’onde et gestes tactiles |
 | `js/player.js` | Lecture par petits morceaux (économe en mémoire sur iPhone) |
+| `js/mp4audio.js` | Extraction de la piste AAC des fichiers MP4/MOV (vidéos de l’iPhone) |
 | `js/encoders.js`, `js/mp3-worker.js` | Export WAV et MP3 (MP3 dans un worker) |
 | `js/app.js` | Interface et branchements |
 | `sw.js` | Cache hors ligne (changer `VERSION` à chaque publication) |
