@@ -15,10 +15,10 @@ mkdirSync(shots, { recursive: true });
 const server = spawn(process.execPath, ['tools/serve.mjs', String(PORT)], { stdio: 'ignore' });
 await new Promise((r) => setTimeout(r, 400));
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
 const errors = [];
 try {
-  const ctx = await browser.newContext({ ...devices['iPhone 14 Pro Max'], acceptDownloads: true });
+  const ctx = await browser.newContext({ ...devices['iPhone 14 Pro Max'], acceptDownloads: true, permissions: ['microphone'] });
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
@@ -184,6 +184,87 @@ try {
   await page.tap('[data-fx="reverse"]');
   await page.waitForFunction(() => atelier.state.track.undoStack.at(-1)?.label === 'Inverser', null, { timeout: 15000 });
   await page.waitForSelector('#busy', { state: 'hidden' });
+
+  // ----- Étape 3 : silences -----
+  await page.evaluate(() => atelier.loadDemo()); // la démo contient un silence de 1,2 s
+  const len3 = await page.evaluate(() => atelier.state.track.length);
+  await page.tap('#btn-silences');
+  await page.waitForSelector('#fx-dialog[open] [data-map]');
+  await page.waitForFunction(() => /silence/.test(document.querySelector('[data-info]').textContent));
+  await page.screenshot({ path: `${shots}/11-silences.png` });
+  await page.tap('#fx-dialog [data-apply]');
+  const len3b = await page.evaluate(() => atelier.state.track.length);
+  assert.ok(len3b < len3 - 0.5 * 44100, `silence raccourci (${len3} → ${len3b})`);
+  await page.tap('#btn-undo');
+
+  // Découper en fichiers
+  await page.tap('#btn-silences');
+  await page.locator('input[name="silmode"][value="split"] + span').tap();
+  await page.waitForFunction(() => /morceaux/.test(document.querySelector('[data-info]').textContent));
+  await page.screenshot({ path: `${shots}/12-decouper.png` });
+  const pieces = await page.evaluate(() => parseInt(document.querySelector('[data-info]').textContent, 10));
+  assert.ok(pieces >= 2, `${pieces} morceaux`);
+  await page.tap('#fx-dialog [data-apply]');
+  await page.waitForSelector('#export-dialog[open]');
+  await page.locator('input[name="fmt"][value="wav"] + span').tap();
+  await page.tap('#exp-go');
+  await page.waitForSelector('#exp-result:not([hidden])', { timeout: 20000 });
+  assert.equal(await page.locator('#exp-files li').count(), pieces, 'un fichier par morceau');
+  await page.screenshot({ path: `${shots}/13-fichiers.png` });
+  await page.keyboard.press('Escape');
+
+  // ----- Étape 3 : réduction de bruit -----
+  await page.tap('#btn-fx');
+  await page.tap('[data-fx="denoise"]');
+  await page.tap('[data-apply]');
+  await page.waitForFunction(() => atelier.state.track.undoStack.at(-1)?.label === 'Réduire le bruit', null, { timeout: 30000 });
+  await page.waitForSelector('#busy', { state: 'hidden' });
+
+  // ----- Étape 3 : sonnerie (refusée au-delà de 40 s, acceptée en dessous) -----
+  await page.evaluate(() => atelier.view.setSelection(0, atelier.state.track.sampleRate * 2));
+  await page.tap('#btn-export');
+  await page.locator('input[name="fmt"][value="m4r"] + span').tap();
+  assert.equal(await page.isDisabled('#exp-go'), false);
+  await page.tap('#exp-go');
+  await page.waitForSelector('#exp-result:not([hidden])', { timeout: 30000 });
+  assert.match(await page.textContent('#exp-result-text'), /\.m4r/);
+  assert.ok(await page.isVisible('#exp-ringtone-help'), 'mode d’emploi sonnerie affiché');
+  await page.screenshot({ path: `${shots}/14-sonnerie.png` });
+  await page.keyboard.press('Escape');
+
+  // ----- Étape 3 : enregistrement au micro (micro simulé) -----
+  await page.tap('#btn-open');
+  await page.waitForSelector('#menu-dialog[open]');
+  await page.screenshot({ path: `${shots}/15-menu.png` });
+  await page.tap('#menu-record');
+  await page.waitForSelector('#rec-dialog[open]');
+  const recT0 = Date.now();
+  await page.tap('#rec-toggle');
+  await page.waitForTimeout(1600);
+  await page.screenshot({ path: `${shots}/16-micro.png` });
+  await page.tap('#rec-toggle');
+  const recWall = (Date.now() - recT0) / 1000;
+  await page.waitForSelector('#rec-after:not([hidden])');
+  const oldId = await page.evaluate(() => atelier.state.projectId);
+  await page.tap('#rec-new');
+  await page.waitForFunction((id) => atelier.state.projectId !== id, oldId);
+  const recSecs = await page.evaluate(() => atelier.state.track.duration);
+  assert.ok(recSecs > 1 && recSecs <= recWall + 0.1, `enregistrement de ${recSecs.toFixed(2)} s pour ${recWall.toFixed(2)} s réelles`);
+  const recPeak = await page.evaluate(() => atelier.state.track.minMax(0, atelier.state.track.length)[1]);
+  assert.ok(recPeak > 0.01, 'le micro a capté du son');
+
+  // ----- Étape 3 : projets sauvegardés, retrouvés après rechargement -----
+  await page.evaluate(() => atelier.saveNow());
+  const recId = await page.evaluate(() => atelier.state.projectId);
+  await page.reload();
+  await page.waitForSelector('#projects-box:not([hidden])');
+  const names = await page.locator('#projects-list .p-name').allTextContents();
+  assert.ok(names.some((n) => n.startsWith('Enregistrement')), `projets : ${names.join(', ')}`);
+  assert.ok(names.includes('demo'), 'la démo modifiée est aussi sauvegardée');
+  await page.screenshot({ path: `${shots}/17-projets.png` });
+  await page.evaluate((id) => atelier.openProject(id), recId);
+  const reopened = await page.evaluate(() => atelier.state.track.duration);
+  assert.ok(Math.abs(reopened - recSecs) < 0.01, 'le projet rouvert a la même durée');
 
   // Ouvrir une vidéo à deux pistes audio (dont une illisible, comme sur iPhone)
   await page.keyboard.press('Escape');

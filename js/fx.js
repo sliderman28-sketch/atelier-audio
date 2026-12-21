@@ -10,6 +10,11 @@ let jobId = 0;
  * onprogress reçoit une valeur entre 0 et 1.
  */
 export function runVoice(channels, sampleRate, params, onprogress) {
+  return runWorkers('voice', channels, sampleRate, params, onprogress, (out) => finishLevels(channels, out, params));
+}
+
+/** Lance un traitement par canal dans des workers en parallèle. */
+export function runWorkers(kind, channels, sampleRate, params, onprogress, finish = (out) => out) {
   const workers = [];
   const progress = channels.map(() => 0);
   let cancelled = false;
@@ -36,10 +41,10 @@ export function runVoice(channels, sampleRate, params, onprogress) {
       reject(new Error(e.message || 'Erreur de traitement'));
     };
     const input = Float32Array.from(ch);
-    w.postMessage({ id, input, sampleRate, params, channelIndex: c }, [input.buffer]);
+    w.postMessage({ id, kind, input, sampleRate, params, channelIndex: c }, [input.buffer]);
   }))).then((out) => {
     if (cancelled) throw new DOMException('Annulé', 'AbortError');
-    return finishLevels(channels, out, params);
+    return finish(out);
   });
   return {
     promise,
@@ -205,6 +210,14 @@ export const EFFECTS = [
       { id: 'treble', label: 'Aigus', min: -12, max: 12, step: 0.5, value: 0, unit: 'dB', signed: true },
     ],
     process: (ch, sr, v) => ({ promise: equalize(ch, sr, v), cancel() {} }),
+  },
+  {
+    id: 'denoise',
+    name: 'Réduire le bruit',
+    icon: '∿',
+    hint: 'Souffle, ventilation, ronronnement',
+    params: [{ id: 'strength', label: 'Force', min: 0, max: 1, step: 0.01, value: 0.5, pct: true }],
+    process: (ch, sr, v, onprogress) => runWorkers('denoise', ch, sr, v, onprogress),
   },
   {
     id: 'reverse',

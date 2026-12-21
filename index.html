@@ -17,7 +17,7 @@
 </head>
 <body>
   <header class="topbar">
-    <button id="btn-open" class="btn primary" type="button">Ouvrir</button>
+    <button id="btn-open" class="btn primary" type="button">Menu</button>
     <div class="title">
       <div id="file-name" class="file-name">Atelier Audio</div>
       <div id="file-info" class="file-info"></div>
@@ -73,6 +73,8 @@
       <button id="btn-delete" class="tool" type="button" data-needs-sel><span>⌫</span>Supprimer</button>
       <button id="btn-trim" class="tool" type="button" data-needs-sel><span>⇥⇤</span>Rogner</button>
       <button id="btn-silence" class="tool" type="button" data-needs-sel><span>∅</span>Silence</button>
+      <button id="btn-silences" class="tool accent" type="button"><span>⋯</span>Silences</button>
+      <button id="btn-rec-insert" class="tool" type="button"><span>●</span>Micro</button>
       <button id="btn-select-all" class="tool" type="button"><span>▭</span>Tout</button>
       <button id="btn-insert-file" class="tool" type="button"><span>＋</span>Insérer</button>
     </nav>
@@ -86,7 +88,12 @@
       <h1>Atelier Audio</h1>
       <p>Ouvrez un fichier audio (MP3, M4A, WAV, AAC…) ou une vidéo pour en récupérer le son, puis coupez-le, modifiez-le et exportez-le.</p>
       <button id="btn-open-big" class="btn primary big" type="button">Ouvrir un fichier audio</button>
+      <button id="btn-record-big" class="btn big" type="button">● Enregistrer au micro</button>
       <button id="btn-demo" class="btn ghost" type="button">Essayer avec un son de démonstration</button>
+      <section id="projects-box" class="projects" hidden>
+        <h2>Mes projets</h2>
+        <ul id="projects-list" class="project-list"></ul>
+      </section>
       <details class="help">
         <summary>Comment ça marche ?</summary>
         <ul>
@@ -112,11 +119,13 @@
         <legend>Format</legend>
         <div class="seg">
           <label><input type="radio" name="fmt" value="mp3" checked><span>MP3</span></label>
+          <label><input type="radio" name="fmt" value="m4a"><span>M4A</span></label>
           <label><input type="radio" name="fmt" value="wav"><span>WAV</span></label>
+          <label><input type="radio" name="fmt" value="m4r"><span>Sonnerie</span></label>
         </div>
       </fieldset>
       <fieldset class="field" id="exp-quality">
-        <legend>Qualité MP3</legend>
+        <legend>Qualité</legend>
         <div class="seg">
           <label><input type="radio" name="kbps" value="128"><span>128 kb/s</span></label>
           <label><input type="radio" name="kbps" value="192" checked><span>192 kb/s</span></label>
@@ -130,11 +139,24 @@
           <label><input type="radio" name="range" value="sel"><span>La sélection</span></label>
         </div>
       </fieldset>
+      <p id="exp-note" class="exp-note" hidden></p>
       <div id="exp-progress" class="progress" hidden><div></div></div>
       <div id="exp-result" class="exp-result" hidden>
         <p id="exp-result-text"></p>
         <button id="exp-share" class="btn primary big" type="button">Partager ou enregistrer…</button>
         <a id="exp-download" class="btn big" download>Télécharger</a>
+        <ul id="exp-files" class="exp-files" hidden></ul>
+        <details id="exp-ringtone-help" class="help" hidden>
+          <summary>Comment en faire ma sonnerie ?</summary>
+          <ol>
+            <li>Touchez <b>Partager ou enregistrer…</b> puis <b>Enregistrer dans Fichiers</b>.</li>
+            <li>Ouvrez <b>GarageBand</b> (gratuit), créez un projet <b>Enregistreur audio</b>.</li>
+            <li>Touchez l’icône des boucles, onglet <b>Fichiers</b>, puis <b>Parcourir les éléments de l’app Fichiers</b> et choisissez la sonnerie ; faites-la glisser sur la piste.</li>
+            <li>Dans <b>Mes morceaux</b>, faites un appui long sur le projet, puis <b>Partager</b> → <b>Sonnerie</b>.</li>
+            <li>Enfin : <b>Réglages</b> → <b>Sons et vibrations</b> → <b>Sonnerie</b>.</li>
+          </ol>
+          <p>Avec un ordinateur, vous pouvez aussi glisser le fichier .m4r sur l’iPhone dans le Finder (Mac) ou iTunes (Windows).</p>
+        </details>
       </div>
       <div class="actions">
         <button value="cancel" class="btn" type="submit" formnovalidate>Fermer</button>
@@ -144,6 +166,40 @@
   </dialog>
 
   <dialog id="fx-dialog" class="sheet tall" aria-label="Voix et effets"></dialog>
+
+  <dialog id="menu-dialog" class="sheet tall" aria-label="Menu">
+    <div class="sheet-head">
+      <h2>Menu</h2>
+      <button type="button" class="btn icon small" data-close-menu aria-label="Fermer">✕</button>
+    </div>
+    <div class="menu-actions">
+      <button id="menu-open" class="btn primary big" type="button">Ouvrir un fichier audio ou une vidéo</button>
+      <button id="menu-record" class="btn big" type="button">● Enregistrer au micro</button>
+      <button id="menu-rename" class="btn big" type="button">Renommer ce projet</button>
+      <button id="menu-close" class="btn big" type="button">Fermer ce projet</button>
+    </div>
+    <h3 class="menu-title">Mes projets</h3>
+    <p class="sheet-sub">Sauvegardés automatiquement sur cet appareil.</p>
+    <ul id="menu-projects" class="project-list"></ul>
+  </dialog>
+
+  <dialog id="rec-dialog" class="sheet" aria-label="Enregistrement">
+    <div class="sheet-head">
+      <h2 id="rec-title">Enregistrer au micro</h2>
+      <button type="button" class="btn icon small" id="rec-x" aria-label="Fermer">✕</button>
+    </div>
+    <div class="rec-time" id="rec-time">0:00.0</div>
+    <div class="rec-meter"><div id="rec-level"></div></div>
+    <p class="sheet-sub" id="rec-hint">Touchez le bouton rouge pour commencer.</p>
+    <div class="rec-controls">
+      <button id="rec-toggle" class="rec-button" type="button" aria-label="Commencer l’enregistrement"><span></span></button>
+    </div>
+    <div class="actions" id="rec-after" hidden>
+      <button id="rec-retry" class="btn" type="button">Recommencer</button>
+      <button id="rec-insert" class="btn" type="button">Insérer au curseur</button>
+      <button id="rec-new" class="btn primary" type="button">Nouveau projet</button>
+    </div>
+  </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <div id="busy" class="busy" hidden><div class="spinner"></div><p id="busy-text">Chargement…</p></div>

@@ -103,3 +103,11 @@ test('minMax utilise les pics sur de longues plages', () => {
   t.silence(140000, 170000);
   assert.deepEqual(t.minMax(0, n), [0, 0]);
 });
+
+test('garder des plages (suppression des silences)', () => {
+  const t = makeTrack(10);
+  t.keepRanges([{ a: 1, b: 3 }, { a: 6, b: 8 }], 'Silences');
+  assert.deepEqual(values(t), [1, 2, 6, 7]);
+  t.undo();
+  assert.equal(t.length, 10);
+});

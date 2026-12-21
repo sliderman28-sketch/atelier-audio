@@ -262,6 +262,13 @@ export class Track {
     this._commit(replaceSegs(this.segs, a, b, [{ src: SILENCE, off: 0, len: b - a }]), 'Silence');
   }
 
+  /** Ne garde que les plages [{ a, b }] données, mises bout à bout. */
+  keepRanges(ranges, label) {
+    const segs = [];
+    for (const r of ranges) segs.push(...sliceSegs(this.segs, r.a, r.b));
+    this._commit(normalize(segs), label);
+  }
+
   insertSilence(pos, len) {
     this._commit(insertSegs(this.segs, pos, [{ src: SILENCE, off: 0, len }]), 'Insérer un silence');
   }

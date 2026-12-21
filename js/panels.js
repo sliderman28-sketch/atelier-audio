@@ -6,6 +6,7 @@ import {
 import { DEFAULT_VOICE } from './dsp/voice.js';
 import { getAudioContext } from './player.js';
 import { formatTime } from './waveform.js';
+import { levels, autoThreshold, findSilences, rangesWithoutSilences, piecesBetweenSilences } from './dsp/silence.js';
 
 const PREVIEW_SECONDS = 8;
 const FADE_DEFAULT_SECONDS = 3;
@@ -17,7 +18,8 @@ function formatValue(def, v) {
     const n = Math.round(v * 100);
     return `${def.signed && n > 0 ? '+' : ''}${n} %`;
   }
-  const n = Number(v).toFixed(def.step < 1 ? 1 : 0).replace(/\.0$/, '');
+  const decimals = def.step < 0.1 ? 2 : def.step < 1 ? 1 : 0;
+  const n = Number(v).toFixed(decimals).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '').replace('.', ',');
   return `${def.signed && v > 0 ? '+' : ''}${n}${def.unit ? ` ${def.unit.trim()}` : ''}`;
 }
 
@@ -88,7 +90,9 @@ export class Panels {
    * host : {
    *   track(), selection(), cursor(),
    *   apply(a, b, channels, label),   // remplace [a, b) par les canaux
-   *   stopMain(), toast(msg), progress(text, fraction|null), idle()
+   *   stopMain(), toast(msg), progress(text, fraction|null), idle(),
+   *   keepRanges(ranges, label),      // garde seulement ces plages
+   *   exportPieces(pieces),           // exporte chaque morceau dans un fichier
    * }
    */
   constructor(dialog, host) {
@@ -350,6 +354,133 @@ export class Panels {
     });
 
     d.querySelector('[data-apply]').addEventListener('click', () => this._apply('Voix', process));
+  }
+
+  // ---------- Panneau Silences ----------
+
+  openSilences() {
+    const t = this.host.track();
+    if (!t.length) return;
+    this.host.progress('Analyse…', null);
+    // Analyse du niveau sonore, une seule fois à l'ouverture.
+    const lv = levels((a, b) => t.render(a, b), t.length, t.sampleRate);
+    this.host.idle();
+    const auto = Math.round(autoThreshold(lv.db));
+    const v = { mode: 'shorten', threshold: auto, minSilence: 0.6, keep: 0.3, margin: 0.15 };
+    const sliders = {
+      threshold: { id: 'threshold', label: 'Seuil du silence', left: 'Strict', right: 'Large', min: -70, max: -20, step: 1, unit: 'dB' },
+      minSilence: { id: 'minSilence', label: 'Durée minimale d’un silence', min: 0.2, max: 3, step: 0.1, unit: 's' },
+      keep: { id: 'keep', label: 'Silence gardé entre deux sons', min: 0, max: 1.5, step: 0.05, unit: 's' },
+      margin: { id: 'margin', label: 'Marge autour de chaque morceau', min: 0, max: 1, step: 0.05, unit: 's' },
+    };
+    const d = this._open(`
+      <div class="sheet-head">
+        <h2>Silences</h2>
+        <button type="button" class="btn icon small" data-close aria-label="Fermer">✕</button>
+      </div>
+      <div class="seg" style="margin-bottom:10px">
+        <label><input type="radio" name="silmode" value="shorten" checked><span>Raccourcir les silences</span></label>
+        <label><input type="radio" name="silmode" value="split"><span>Découper en fichiers</span></label>
+      </div>
+      <canvas class="sil-map" data-map></canvas>
+      <p class="sil-info" data-info></p>
+      <div class="sliders">
+        ${sliderHtml(sliders.threshold, v.threshold)}
+        ${sliderHtml(sliders.minSilence, v.minSilence)}
+        <div data-only="shorten">${sliderHtml(sliders.keep, v.keep)}</div>
+        <div data-only="split" hidden>${sliderHtml(sliders.margin, v.margin)}</div>
+      </div>
+      <p class="sheet-sub">Seuil réglé automatiquement d’après le bruit de fond (${auto} dB).</p>
+      <div class="sheet-foot">
+        <div class="actions">
+          <button type="button" class="btn primary" data-apply>Raccourcir les silences</button>
+        </div>
+      </div>`);
+
+    const canvas = d.querySelector('[data-map]');
+    const info = d.querySelector('[data-info]');
+    const applyBtn = d.querySelector('[data-apply]');
+    let result = null;
+
+    const draw = () => {
+      const dpr = window.devicePixelRatio || 1;
+      const W = Math.max(1, Math.round(canvas.clientWidth * dpr));
+      const H = Math.max(1, Math.round(canvas.clientHeight * dpr));
+      canvas.width = W;
+      canvas.height = H;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#10121a';
+      ctx.fillRect(0, 0, W, H);
+      const total = t.length;
+      const x = (s) => (s / total) * W;
+      if (v.mode === 'shorten') {
+        ctx.fillStyle = 'rgba(255, 93, 93, 0.35)';
+        for (const r of result.silences) ctx.fillRect(x(r.a), 0, Math.max(1, x(r.b) - x(r.a)), H);
+      } else {
+        result.pieces.forEach((p, i) => {
+          ctx.fillStyle = i % 2 ? 'rgba(90, 209, 196, 0.16)' : 'rgba(255, 138, 61, 0.2)';
+          ctx.fillRect(x(p.a), 0, Math.max(1, x(p.b) - x(p.a)), H);
+        });
+      }
+      ctx.fillStyle = '#5ad1c4';
+      const mid = H / 2;
+      for (let px = 0; px < W; px++) {
+        const [lo, hi] = t.minMax((px / W) * total, ((px + 1) / W) * total);
+        ctx.fillRect(px, mid - hi * (mid - 2), 1, Math.max(1, (hi - lo) * (mid - 2)));
+      }
+      if (v.mode === 'split') {
+        ctx.fillStyle = '#eef0f5';
+        ctx.font = `${11 * dpr}px -apple-system, system-ui, sans-serif`;
+        result.pieces.forEach((p, i) => {
+          ctx.fillRect(x(p.a), 0, Math.max(1, dpr), H);
+          if (x(p.b) - x(p.a) > 14 * dpr) ctx.fillText(String(i + 1), x(p.a) + 3 * dpr, 13 * dpr);
+        });
+      }
+    };
+
+    const update = () => {
+      const silences = findSilences(lv, t.length, t.sampleRate, v.threshold, v.minSilence);
+      if (v.mode === 'shorten') {
+        const ranges = rangesWithoutSilences(silences, t.length, t.sampleRate, v.keep);
+        const kept = ranges.reduce((a, r) => a + r.b - r.a, 0);
+        result = { silences, ranges };
+        const saved = (t.length - kept) / t.sampleRate;
+        info.textContent = silences.length
+          ? `${silences.length} silence${silences.length > 1 ? 's' : ''} trouvé${silences.length > 1 ? 's' : ''} · ${formatTime(saved)} gagnées · nouvelle durée ${formatTime(kept / t.sampleRate)}`
+          : 'Aucun silence trouvé avec ces réglages';
+        applyBtn.disabled = !silences.length || saved < 0.01;
+        applyBtn.textContent = 'Raccourcir les silences';
+      } else {
+        const pieces = piecesBetweenSilences(silences, t.length, t.sampleRate, v.margin, Math.max(0.5, v.minSilence));
+        result = { silences, pieces };
+        info.textContent = `${pieces.length} morceau${pieces.length > 1 ? 'x' : ''}`;
+        applyBtn.disabled = pieces.length < 2;
+        applyBtn.textContent = pieces.length > 1 ? `Exporter ${pieces.length} fichiers…` : 'Un seul morceau';
+      }
+      draw();
+    };
+
+    d.querySelectorAll('input[name="silmode"]').forEach((r) => r.addEventListener('change', () => {
+      v.mode = r.value;
+      d.querySelectorAll('[data-only]').forEach((el) => { el.hidden = el.dataset.only !== v.mode; });
+      update();
+    }));
+    d.querySelectorAll('.slider input').forEach((input) => input.addEventListener('input', () => {
+      const id = input.closest('.slider').dataset.id;
+      v[id] = Number(input.value);
+      input.closest('.slider').querySelector('output').textContent = formatValue(sliders[id], v[id]);
+      update();
+    }));
+    applyBtn.addEventListener('click', () => {
+      this.dialog.close();
+      if (v.mode === 'shorten') {
+        this.host.keepRanges(result.ranges, 'Raccourcir les silences');
+        this.host.toast('Silences raccourcis');
+      } else {
+        this.host.exportPieces(result.pieces);
+      }
+    });
+    requestAnimationFrame(update);
   }
 
   // ---------- Panneau Effets ----------

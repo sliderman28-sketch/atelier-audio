@@ -2,7 +2,7 @@
 
 Éditeur audio dans l’esprit d’Audacity, pensé pour l’iPhone. C’est une application web installable (PWA) : elle s’ouvre dans Safari, s’ajoute à l’écran d’accueil et fonctionne ensuite hors ligne. Aucun fichier n’est envoyé sur internet.
 
-## Ce que fait la version actuelle (étapes 1 et 2)
+## Ce que fait la version actuelle (étapes 1 à 3)
 
 - Ouvrir un fichier audio depuis l’app Fichiers (MP3, M4A, AAC, WAV, AIFF, CAF, FLAC…), ou une vidéo (MOV, MP4) pour en récupérer le son. Les vidéos de l’iPhone avec audio spatial sont prises en charge : l’app extrait elle-même la piste stéréo AAC.
 - Forme d’onde avec règle de temps et mini-carte de navigation.
@@ -13,13 +13,18 @@
 - Export en MP3 (128, 192 ou 320 kb/s) ou WAV, du fichier entier ou de la sélection, puis partage (AirDrop, Messages, Fichiers…).
 - **Panneau Voix** : préréglages (homme, femme, enfant, âgée, géant, lutin, robot, monstre, alien, chuchotement, radio, téléphone, mégaphone), curseurs Hauteur, Corps, Grain, Souffle, Chaleur et Nasal, aperçu en boucle mis à jour en direct, comparaison avant/après, réglages personnels enregistrés.
 - **Effets** : fondu d’entrée et de sortie, normaliser, volume, vitesse (avec ou sans changement de hauteur), égaliseur 3 bandes, inverser.
+- **Silences** : raccourcir les blancs trop longs, ou découper le fichier en plusieurs morceaux exportés d’un coup ; seuil réglé automatiquement d’après le bruit de fond.
+- **Réduire le bruit** (souffle, ronflement) : l’app mesure le bruit de fond puis l’atténue, avec un réglage de force.
+- **Enregistrer au micro**, puis ouvrir l’enregistrement comme nouveau projet ou l’insérer au curseur.
+- **Export M4A** (AAC) et **sonnerie iPhone `.m4r`** (40 s au plus, avec le mode d’emploi pour l’installer via GarageBand).
+- **Projets sauvegardés automatiquement** sur l’iPhone (IndexedDB) : on les retrouve à la réouverture, avec renommage et suppression.
 - Raccourcis clavier avec un clavier (espace, ⌘Z, ⌘X, ⌘C, ⌘V, ⌘A, ⌘T, Suppr).
 
 ## Feuille de route
 
 1. ✅ Éditeur de base
 2. ✅ Effets : fondus, normalisation, vitesse, égaliseur, **panneau Voix** (hauteur, corps, grain, souffle, préréglages)
-3. Suppression des silences, découpage automatique, enregistrement au micro, sonneries `.m4r`, réduction de bruit, sauvegarde des projets
+3. ✅ Suppression des silences, découpage automatique, enregistrement au micro, sonneries `.m4r`, réduction de bruit, sauvegarde des projets
 4. Séparation des pistes (voix, batterie, basse, guitare, piano, reste) par IA sur l’appareil
 5. Multipiste, spectrogramme
 
@@ -55,6 +60,10 @@ npm run e2e        # test de bout en bout dans Chromium, écran d’iPhone (Play
 | `js/fx.js`, `js/fx-worker.js` | Catalogue des effets et préréglages ; calcul dans des workers, un par canal, en parallèle |
 | `js/panels.js` | Panneaux Voix et Effets, aperçu en boucle |
 | `js/encoders.js`, `js/mp3-worker.js` | Export WAV et MP3 (MP3 dans un worker) |
+| `js/dsp/silence.js`, `js/dsp/denoise.js` | Détection des silences ; réduction de bruit par porte spectrale |
+| `js/m4a.js` | Encodage AAC (WebCodecs, ou MediaRecorder en secours) et assemblage du fichier M4A / M4R |
+| `js/storage.js` | Sauvegarde des projets dans IndexedDB |
+| `js/recorder.js`, `js/rec-worklet.js` | Enregistrement au micro |
 | `js/app.js` | Interface et branchements |
 | `sw.js` | Cache hors ligne (changer `VERSION` à chaque publication) |
 

@@ -3,6 +3,12 @@ import { WaveView, formatTime } from './waveform.js';
 import { Player, getAudioContext } from './player.js';
 import { encodeWav, encodeMp3 } from './encoders.js';
 import { Panels } from './panels.js';
+import { Recorder } from './recorder.js';
+import { fade } from './fx.js';
+import { canEncodeAac, encodeM4a, recordM4aRealtime } from './m4a.js';
+import {
+  storageAvailable, askPersistence, newProjectId, saveProject, listProjects, loadProject, deleteProject, renameProject,
+} from './storage.js';
 import { probeMp4, needsExtraction, extractAacAsAdts, leadingSkip } from './mp4audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -12,6 +18,7 @@ const state = {
   fileName: 'enregistrement',
   insertMode: false,
   dirty: false,
+  projectId: null,
 };
 
 const view = new WaveView($('wave'), $('overview'), state.track);
@@ -43,14 +50,16 @@ function progress(text, fraction) {
 
 // ---------- Chargement ----------
 
-function attachTrack(track) {
+function attachTrack(track, projectId = null) {
   player.stop(true);
+  state.projectId = projectId || newProjectId();
   state.track = track;
   view.track = track;
   player.track = track;
   track.onchange = () => {
     state.dirty = true;
     refresh();
+    scheduleSave();
   };
   view.cursor = 0;
   view.selection = null;
@@ -60,6 +69,120 @@ function attachTrack(track) {
   view.resize();
   view.fit();
   refresh();
+  if (!projectId) scheduleSave(100); // nouveau projet : premier enregistrement
+}
+
+// ---------- Projets (sauvegarde automatique) ----------
+
+let saveTimer = null;
+let saving = Promise.resolve();
+
+function scheduleSave(delay = 1500) {
+  if (!storageAvailable() || !state.projectId) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveNow, delay);
+}
+
+function saveNow() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  if (!storageAvailable() || !state.projectId || !state.track.length) return saving;
+  const { projectId, fileName, track } = state;
+  saving = saving
+    .then(() => saveProject(projectId, fileName, track))
+    .then(() => { state.dirty = false; })
+    .catch((err) => {
+      console.error(err);
+      toast('Sauvegarde impossible (espace insuffisant ?)');
+    });
+  return saving;
+}
+
+function describeProject(p) {
+  const d = new Date(p.updated);
+  const date = d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+  const time = d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  return `${formatTime(p.duration, false)} · ${date} à ${time}`;
+}
+
+async function renderProjects() {
+  if (!storageAvailable()) return;
+  let list = [];
+  try {
+    list = await listProjects();
+  } catch (err) {
+    console.warn(err);
+  }
+  for (const ul of [$('projects-list'), $('menu-projects')]) {
+    ul.replaceChildren();
+    if (!list.length) {
+      const li = document.createElement('li');
+      li.className = 'empty';
+      li.textContent = 'Aucun projet pour l’instant.';
+      ul.append(li);
+    }
+    for (const p of list) {
+      const li = document.createElement('li');
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'p-open';
+      const name = document.createElement('span');
+      name.className = 'p-name';
+      name.textContent = p.id === state.projectId && !$('editor').hidden ? `${p.name} (ouvert)` : p.name;
+      const meta = document.createElement('span');
+      meta.className = 'p-meta';
+      meta.textContent = describeProject(p);
+      open.append(name, meta);
+      open.onclick = () => openProject(p.id);
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'btn icon p-del';
+      del.textContent = '🗑';
+      del.setAttribute('aria-label', `Supprimer ${p.name}`);
+      del.onclick = async () => {
+        if (!confirm(`Supprimer le projet « ${p.name} » ? Cette action est définitive.`)) return;
+        await deleteProject(p.id);
+        if (p.id === state.projectId) closeProject(false);
+        renderProjects();
+      };
+      li.append(open, del);
+      ul.append(li);
+    }
+  }
+  $('projects-box').hidden = list.length === 0;
+}
+
+async function openProject(id) {
+  $('menu-dialog').close();
+  await saveNow();
+  busy('Ouverture du projet…');
+  try {
+    const { track, name } = await loadProject(id);
+    state.fileName = name;
+    attachTrack(track, id);
+    state.dirty = false;
+    toast('Projet ouvert');
+  } catch (err) {
+    console.error(err);
+    toast('Impossible d’ouvrir ce projet');
+  } finally {
+    idle();
+  }
+}
+
+async function closeProject(save = true) {
+  player.stop(true);
+  if (save) await saveNow();
+  state.projectId = null;
+  state.track = new Track(48000);
+  view.track = state.track;
+  player.track = state.track;
+  $('editor').hidden = true;
+  $('welcome').hidden = false;
+  $('btn-export').disabled = true;
+  $('file-name').textContent = 'Atelier Audio';
+  $('file-info').textContent = '';
+  renderProjects();
 }
 
 function toChannels(audio, skipSeconds = 0) {
@@ -100,16 +223,21 @@ async function decodeFile(file) {
   }
 }
 
+function newProjectFrom(channels, sampleRate, name) {
+  const track = new Track(sampleRate);
+  const id = track.addSource(channels);
+  track.load(track.sourceSegs(id));
+  state.fileName = name;
+  state.dirty = false;
+  attachTrack(track);
+}
+
 async function openFile(file) {
   busy('Ouverture…');
   try {
+    await saveNow();
     const { channels, sampleRate } = await decodeFile(file);
-    const track = new Track(sampleRate);
-    const id = track.addSource(channels);
-    track.load(track.sourceSegs(id));
-    state.fileName = file.name.replace(/\.[^.]+$/, '') || 'enregistrement';
-    state.dirty = false;
-    attachTrack(track);
+    newProjectFrom(channels, sampleRate, file.name.replace(/\.[^.]+$/, '') || 'enregistrement');
     toast('Fichier ouvert');
   } catch (err) {
     console.error(err);
@@ -162,12 +290,7 @@ function loadDemo() {
     left[start + i] = v;
     right[start + i] = v;
   }
-  const track = new Track(sr);
-  const id = track.addSource([left, right]);
-  track.load(track.sourceSegs(id));
-  state.fileName = 'demo';
-  state.dirty = false;
-  attachTrack(track);
+  newProjectFrom([left, right], sr, 'demo');
 }
 
 // ---------- Rafraîchissement de l'interface ----------
@@ -321,72 +444,165 @@ const panels = new Panels($('fx-dialog'), {
   toast,
   progress,
   idle,
+  keepRanges(ranges, label) {
+    state.track.keepRanges(ranges, label);
+    view.fit();
+    view.setCursor(0);
+  },
+  exportPieces(pieces) {
+    openExport(pieces);
+  },
 });
 
 // ---------- Export ----------
 
-let exportBlob = null;
-let exportUrl = null;
+const RINGTONE_MAX_SECONDS = 40;
+const MIME = { mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', m4r: 'audio/mp4' };
 
-function openExport() {
+let exportFiles = [];
+let exportUrls = [];
+let exportPiecesList = null;
+
+function openExport(pieces = null) {
   player.stop(true);
+  exportPiecesList = pieces;
   const dlg = $('export-dialog');
   $('exp-name').value = state.fileName;
   const hasSel = !!view.selection;
-  const selRadio = document.querySelector('input[name="range"][value="sel"]');
-  selRadio.disabled = !hasSel;
+  document.querySelector('input[name="range"][value="sel"]').disabled = !hasSel;
   document.querySelector(`input[name="range"][value="${hasSel ? 'sel' : 'all'}"]`).checked = true;
+  $('exp-range-field').hidden = !!pieces;
   $('exp-result').hidden = true;
   $('exp-progress').hidden = true;
   $('exp-go').disabled = false;
+  if (pieces && document.querySelector('input[name="fmt"]:checked').value === 'm4r') {
+    document.querySelector('input[name="fmt"][value="mp3"]').checked = true;
+  }
+  document.querySelector('input[name="fmt"][value="m4r"]').disabled = !!pieces;
   updateExportForm();
-  dlg.showModal();
+  if (!dlg.open) dlg.showModal();
+}
+
+function exportRange() {
+  const range = document.querySelector('input[name="range"]:checked').value;
+  const t = state.track;
+  return range === 'sel' && view.selection ? [view.selection.a, view.selection.b] : [0, t.length];
 }
 
 function updateExportForm() {
   const fmt = document.querySelector('input[name="fmt"]:checked').value;
-  $('exp-quality').hidden = fmt !== 'mp3';
+  $('exp-quality').hidden = fmt === 'wav' || fmt === 'm4r';
+  const note = $('exp-note');
+  note.classList.remove('warn');
+  note.hidden = true;
+  $('exp-go').disabled = false;
+  if (exportPiecesList) {
+    note.hidden = false;
+    note.textContent = `${exportPiecesList.length} fichiers seront créés : « ${$('exp-name').value || 'morceau'} 01 », « 02 »…`;
+  } else if (fmt === 'm4r') {
+    const [a, b] = exportRange();
+    const secs = (b - a) / state.track.sampleRate;
+    note.hidden = false;
+    if (secs > RINGTONE_MAX_SECONDS) {
+      note.classList.add('warn');
+      note.textContent = `Une sonnerie dure au maximum ${RINGTONE_MAX_SECONDS} s (ici ${formatTime(secs, false)}). Sélectionnez d’abord un passage plus court.`;
+      $('exp-go').disabled = true;
+    } else {
+      note.textContent = 'Fichier .m4r pour iPhone, avec un léger fondu au début et à la fin.';
+    }
+  }
+}
+
+/** Encode [a, b) au format demandé. */
+async function encodeRange(fmt, a, b, kbps, onprogress) {
+  const t = state.track;
+  let channels = t.render(a, b);
+  if (fmt === 'wav') return encodeWav(channels, t.sampleRate);
+  if (fmt === 'mp3') return encodeMp3(channels, t.sampleRate, kbps, onprogress);
+  if (fmt === 'm4r') {
+    // Petits fondus pour éviter un « clic » au début et à la fin de la sonnerie.
+    const n = channels[0].length;
+    const fin = Math.min(n, Math.round(0.02 * t.sampleRate));
+    const fout = Math.min(n, Math.round(1 * t.sampleRate));
+    const head = fade(channels.map((ch) => ch.subarray(0, fin)), 'in');
+    const tail = fade(channels.map((ch) => ch.subarray(n - fout)), 'out');
+    channels = channels.map((ch, c) => {
+      const out = Float32Array.from(ch);
+      out.set(head[c], 0);
+      out.set(tail[c], n - fout);
+      return out;
+    });
+    kbps = 256;
+  }
+  if (await canEncodeAac(t.sampleRate, Math.min(2, channels.length))) {
+    return encodeM4a(channels, t.sampleRate, kbps, onprogress);
+  }
+  toast('Encodage en temps réel : patientez pendant la durée du son');
+  return recordM4aRealtime(channels, t.sampleRate, onprogress);
+}
+
+function clearExportUrls() {
+  exportUrls.forEach((u) => URL.revokeObjectURL(u));
+  exportUrls = [];
 }
 
 async function doExport() {
   const fmt = document.querySelector('input[name="fmt"]:checked').value;
   const kbps = Number(document.querySelector('input[name="kbps"]:checked').value);
-  const range = document.querySelector('input[name="range"]:checked').value;
   const t = state.track;
-  const [a, b] = range === 'sel' && view.selection ? [view.selection.a, view.selection.b] : [0, t.length];
-  if (b <= a) return toast('Rien à exporter');
-  const name = ($('exp-name').value.trim() || 'enregistrement').replace(/[\\/:*?"<>|]/g, '-');
+  const base = ($('exp-name').value.trim() || 'enregistrement').replace(/[\\/:*?"<>|]/g, '-');
+  const jobs = exportPiecesList
+    ? exportPiecesList.map((p, i) => ({ a: p.a, b: p.b, name: `${base} ${String(i + 1).padStart(2, '0')}` }))
+    : [{ a: exportRange()[0], b: exportRange()[1], name: base }];
+  if (jobs.some((j) => j.b <= j.a)) return toast('Rien à exporter');
   $('exp-go').disabled = true;
   $('exp-result').hidden = true;
   const bar = $('exp-progress');
   bar.hidden = false;
-  bar.firstElementChild.style.width = '5%';
+  bar.firstElementChild.style.width = '3%';
   try {
-    const channels = t.render(a, b);
-    let blob;
-    if (fmt === 'wav') {
-      blob = encodeWav(channels, t.sampleRate);
-    } else {
-      blob = await encodeMp3(channels, t.sampleRate, kbps, (p) => {
-        bar.firstElementChild.style.width = `${Math.round(5 + p * 95)}%`;
+    clearExportUrls();
+    exportFiles = [];
+    for (let i = 0; i < jobs.length; i++) {
+      const j = jobs[i];
+      const blob = await encodeRange(fmt, j.a, j.b, kbps, (p) => {
+        bar.firstElementChild.style.width = `${Math.round(3 + ((i + p) / jobs.length) * 97)}%`;
       });
+      exportFiles.push(new File([blob], `${j.name}.${fmt}`, { type: MIME[fmt] }));
     }
     bar.firstElementChild.style.width = '100%';
-    const fileName = `${name}.${fmt}`;
-    exportBlob = new File([blob], fileName, { type: blob.type });
-    if (exportUrl) URL.revokeObjectURL(exportUrl);
-    exportUrl = URL.createObjectURL(exportBlob);
+    exportUrls = exportFiles.map((f) => URL.createObjectURL(f));
+    const single = exportFiles.length === 1;
     const dl = $('exp-download');
-    dl.href = exportUrl;
-    dl.download = fileName;
-    const canShare = navigator.canShare && navigator.canShare({ files: [exportBlob] });
+    dl.hidden = !single;
+    if (single) {
+      dl.href = exportUrls[0];
+      dl.download = exportFiles[0].name;
+    }
+    const list = $('exp-files');
+    list.hidden = single;
+    list.replaceChildren(...(single ? [] : exportFiles.map((f, i) => {
+      const li = document.createElement('li');
+      const a = document.createElement('a');
+      a.href = exportUrls[i];
+      a.download = f.name;
+      a.textContent = `⤓ ${f.name}`;
+      li.append(a);
+      return li;
+    })));
+    const canShare = navigator.canShare && navigator.canShare({ files: exportFiles });
     $('exp-share').hidden = !canShare;
-    $('exp-result-text').textContent = `${fileName} · ${(blob.size / 1024 / 1024).toFixed(2)} Mo · ${formatTime((b - a) / t.sampleRate)}`;
+    $('exp-share').textContent = single ? 'Partager ou enregistrer…' : `Partager les ${exportFiles.length} fichiers…`;
+    $('exp-ringtone-help').hidden = fmt !== 'm4r';
+    const size = exportFiles.reduce((acc, f) => acc + f.size, 0);
+    const secs = jobs.reduce((acc, j) => acc + j.b - j.a, 0) / t.sampleRate;
+    $('exp-result-text').textContent = single
+      ? `${exportFiles[0].name} · ${(size / 1024 / 1024).toFixed(2)} Mo · ${formatTime(secs)}`
+      : `${exportFiles.length} fichiers · ${(size / 1024 / 1024).toFixed(2)} Mo au total`;
     $('exp-result').hidden = false;
-    state.dirty = false;
   } catch (err) {
     console.error(err);
-    toast('L’export a échoué');
+    toast(err.message?.includes('pris en charge') ? err.message : 'L’export a échoué');
   } finally {
     bar.hidden = true;
     $('exp-go').disabled = false;
@@ -394,12 +610,119 @@ async function doExport() {
 }
 
 async function shareExport() {
-  if (!exportBlob) return;
+  if (!exportFiles.length) return;
   try {
-    await navigator.share({ files: [exportBlob], title: exportBlob.name });
+    await navigator.share({ files: exportFiles });
   } catch (err) {
     if (err.name !== 'AbortError') toast('Partage impossible, utilisez Télécharger');
   }
+}
+
+// ---------- Enregistrement au micro ----------
+
+const recorder = new Recorder();
+let recChannels = null;
+let recTimer = null;
+
+function openRecorder() {
+  $('menu-dialog').close();
+  player.stop(true);
+  recChannels = null;
+  $('rec-after').hidden = true;
+  $('rec-toggle').hidden = false;
+  $('rec-toggle').classList.remove('on');
+  $('rec-time').textContent = '0:00.0';
+  $('rec-level').style.width = '0';
+  $('rec-hint').textContent = 'Touchez le bouton rouge pour commencer.';
+  $('rec-insert').hidden = $('editor').hidden;
+  $('rec-dialog').showModal();
+}
+
+async function toggleRecording() {
+  if (recorder.recording) {
+    clearInterval(recTimer);
+    recChannels = recorder.stop();
+    $('rec-toggle').classList.remove('on');
+    $('rec-toggle').hidden = true;
+    $('rec-level').style.width = '0';
+    $('rec-hint').textContent = `Enregistrement terminé : ${formatTime(recChannels[0].length / recorder.sampleRate)}.`;
+    $('rec-after').hidden = false;
+    return;
+  }
+  try {
+    await recorder.start();
+  } catch (err) {
+    console.error(err);
+    $('rec-hint').textContent = err.name === 'NotAllowedError'
+      ? 'Accès au micro refusé. Autorisez-le dans Réglages → Safari → Micro (ou dans les réglages du site).'
+      : 'Impossible d’utiliser le micro sur cet appareil.';
+    return;
+  }
+  $('rec-toggle').classList.add('on');
+  $('rec-toggle').setAttribute('aria-label', 'Arrêter l’enregistrement');
+  $('rec-hint').textContent = 'Enregistrement en cours… Touchez le carré pour arrêter.';
+  recTimer = setInterval(() => {
+    const secs = recorder.seconds;
+    const m = Math.floor(secs / 60);
+    $('rec-time').textContent = `${m}:${(secs - m * 60).toFixed(1).padStart(4, '0')}`;
+    $('rec-level').style.width = `${Math.min(100, Math.round(Math.sqrt(recorder.level) * 100))}%`;
+  }, 80);
+}
+
+function closeRecorder() {
+  if (recorder.recording) {
+    clearInterval(recTimer);
+    recorder.stop();
+  }
+  $('rec-dialog').close();
+}
+
+async function recordingAsNewProject() {
+  if (!recChannels) return;
+  $('rec-dialog').close();
+  await saveNow();
+  const now = new Date();
+  const name = `Enregistrement ${now.toLocaleDateString('fr-FR')} ${now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`;
+  newProjectFrom(recChannels, recorder.sampleRate, name);
+  recChannels = null;
+  toast('Enregistrement ouvert');
+}
+
+function recordingInsert() {
+  if (!recChannels) return;
+  $('rec-dialog').close();
+  const t = state.track;
+  const pos = view.selection ? view.selection.a : view.cursor;
+  let chans = recChannels;
+  // Même fréquence d'échantillonnage que la piste : sinon on rééchantillonne.
+  if (recorder.sampleRate !== t.sampleRate) {
+    const ratio = recorder.sampleRate / t.sampleRate;
+    chans = chans.map((ch) => {
+      const out = new Float32Array(Math.round(ch.length / ratio));
+      for (let i = 0; i < out.length; i++) {
+        const x = i * ratio;
+        const k = Math.floor(x);
+        out[i] = ch[k] + ((ch[Math.min(k + 1, ch.length - 1)] - ch[k]) * (x - k));
+      }
+      return out;
+    });
+  }
+  const id = t.addSource(chans);
+  t.insertSegments(pos, t.sourceSegs(id), 'Enregistrement');
+  view.setSelection(pos, pos + chans[0].length);
+  recChannels = null;
+  toast('Enregistrement inséré');
+}
+
+// ---------- Menu ----------
+
+function openMenu() {
+  player.stop(true);
+  const inProject = !$('editor').hidden;
+  $('menu-rename').hidden = !inProject;
+  $('menu-close').hidden = !inProject;
+  renderProjects();
+  $('menu-dialog').showModal();
 }
 
 // ---------- Branchements ----------
@@ -418,11 +741,33 @@ fileInput.addEventListener('change', () => {
   else openFile(file);
 });
 
-$('btn-open').onclick = () => pickFile(false);
+$('btn-open').onclick = openMenu;
+$('menu-open').onclick = () => { $('menu-dialog').close(); pickFile(false); };
+$('menu-record').onclick = openRecorder;
+$('menu-close').onclick = () => { $('menu-dialog').close(); closeProject(); };
+$('menu-rename').onclick = () => {
+  const name = prompt('Nouveau nom du projet', state.fileName);
+  if (!name || !name.trim()) return;
+  state.fileName = name.trim();
+  refresh();
+  if (state.projectId) renameProject(state.projectId, state.fileName).then(renderProjects);
+};
+document.querySelector('[data-close-menu]').onclick = () => $('menu-dialog').close();
+$('btn-record-big').onclick = openRecorder;
+$('btn-rec-insert').onclick = openRecorder;
+$('rec-toggle').onclick = toggleRecording;
+$('rec-x').onclick = closeRecorder;
+$('rec-dialog').addEventListener('cancel', () => recorder.recording && closeRecorder());
+$('rec-retry').onclick = openRecorder;
+$('rec-new').onclick = recordingAsNewProject;
+$('rec-insert').onclick = recordingInsert;
+$('btn-silences').onclick = () => panels.openSilences();
+document.querySelectorAll('input[name="range"]').forEach((r) => { r.onchange = updateExportForm; });
+$('exp-name').addEventListener('input', () => exportPiecesList && updateExportForm());
 $('btn-open-big').onclick = () => pickFile(false);
 $('btn-insert-file').onclick = () => pickFile(true);
 $('btn-demo').onclick = loadDemo;
-$('btn-export').onclick = openExport;
+$('btn-export').onclick = () => openExport();
 $('exp-go').onclick = doExport;
 $('exp-share').onclick = shareExport;
 for (const r of document.querySelectorAll('input[name="fmt"]')) r.onchange = updateExportForm;
@@ -480,8 +825,18 @@ document.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('beforeunload', (e) => {
-  if (state.dirty) e.preventDefault();
+  if (state.dirty && !storageAvailable()) e.preventDefault();
 });
+// iOS ferme souvent les apps en arrière-plan : on sauvegarde dès qu'on quitte l'écran.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && saveTimer) saveNow();
+});
+window.addEventListener('pagehide', () => { if (saveTimer) saveNow(); });
+
+if (storageAvailable()) {
+  askPersistence();
+  renderProjects();
+}
 
 // Application installable et utilisable hors ligne.
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
@@ -489,4 +844,4 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 }
 
 // Accès pour les tests automatisés.
-window.atelier = { state, view, player, actions, loadDemo, panels };
+window.atelier = { state, view, player, actions, loadDemo, panels, saveNow, openProject, recorder };
