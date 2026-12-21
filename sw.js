@@ -1,6 +1,6 @@
 // Service worker : met l'application en cache pour qu'elle marche hors ligne.
 // Changer VERSION à chaque mise à jour publiée.
-const VERSION = 'atelier-audio-v2';
+const VERSION = 'atelier-audio-v3';
 const FILES = [
   './',
   'index.html',
@@ -11,6 +11,11 @@ const FILES = [
   'js/player.js',
   'js/encoders.js',
   'js/mp4audio.js',
+  'js/fx.js',
+  'js/fx-worker.js',
+  'js/panels.js',
+  'js/dsp/fft.js',
+  'js/dsp/voice.js',
   'js/mp3-worker.js',
   'vendor/lamejs/lame.min.js',
   'manifest.webmanifest',

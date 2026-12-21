@@ -2,6 +2,7 @@ import { Track } from './track.js';
 import { WaveView, formatTime } from './waveform.js';
 import { Player, getAudioContext } from './player.js';
 import { encodeWav, encodeMp3 } from './encoders.js';
+import { Panels } from './panels.js';
 import { probeMp4, needsExtraction, extractAacAsAdts, leadingSkip } from './mp4audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -34,6 +35,10 @@ function busy(text) {
 
 function idle() {
   $('busy').hidden = true;
+}
+
+function progress(text, fraction) {
+  busy(fraction == null ? text : `${text} ${Math.round(fraction * 100)} %`);
 }
 
 // ---------- Chargement ----------
@@ -301,6 +306,23 @@ const actions = {
   },
 };
 
+// ---------- Voix et effets ----------
+
+const panels = new Panels($('fx-dialog'), {
+  track: () => state.track,
+  selection: () => view.selection,
+  cursor: () => view.cursor,
+  apply(a, b, channels, label) {
+    state.track.replaceWithAudio(a, b, channels, label);
+    view._clampView();
+    view.setSelection(a, a + channels[0].length);
+  },
+  stopMain: () => player.stop(true),
+  toast,
+  progress,
+  idle,
+});
+
 // ---------- Export ----------
 
 let exportBlob = null;
@@ -437,10 +459,12 @@ $('btn-delete').onclick = actions.remove;
 $('btn-trim').onclick = actions.trim;
 $('btn-silence').onclick = actions.silence;
 $('btn-select-all').onclick = actions.selectAll;
+$('btn-voice').onclick = () => panels.openVoice();
+$('btn-fx').onclick = () => panels.openEffects();
 
 // Raccourcis clavier (iPad avec clavier, ordinateur).
 document.addEventListener('keydown', (e) => {
-  if (e.target.matches('input, textarea') || $('editor').hidden) return;
+  if (e.target.matches('input, textarea') || $('editor').hidden || document.querySelector('dialog[open]')) return;
   const mod = e.metaKey || e.ctrlKey;
   const k = e.key.toLowerCase();
   if (e.key === ' ') { e.preventDefault(); $('btn-play').click(); }
@@ -465,4 +489,4 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 }
 
 // Accès pour les tests automatisés.
-window.atelier = { state, view, player, actions, loadDemo };
+window.atelier = { state, view, player, actions, loadDemo, panels };

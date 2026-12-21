@@ -120,6 +120,71 @@ try {
   assert.ok(mp3[4] > 30000 && mp3[4] < 70000, `taille MP3 plausible pour 2 s à 192 kb/s (${mp3[4]})`);
   await page.screenshot({ path: `${shots}/6-export-fini.png` });
 
+  // ----- Étape 2 : panneau Voix -----
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => atelier.loadDemo());
+  const demoLen = await page.evaluate(() => atelier.state.track.length);
+  const before = await page.evaluate(() => Array.from(atelier.state.track.render(20000, 20010)[0]));
+  await page.tap('#btn-voice');
+  await page.waitForSelector('#fx-dialog[open] .chip');
+  await page.tap('.chip[data-preset="Homme"]');
+  assert.equal(await page.inputValue('.slider[data-id="pitch"] input'), '-4', 'le préréglage règle la hauteur');
+  await page.tap('[data-preview]');
+  await page.waitForFunction(() => atelier.panels.preview.playing, null, { timeout: 15000 });
+  // Bouger un curseur pendant l'écoute : l'aperçu se recalcule sans s'arrêter.
+  await page.locator('.slider[data-id="grain"] input').fill('0.5');
+  await page.waitForTimeout(1200);
+  assert.ok(await page.evaluate(() => atelier.panels.preview.playing), 'l’aperçu continue');
+  assert.equal(await page.evaluate(() => document.querySelector('.chip.on')), null, 'plus de préréglage actif après réglage manuel');
+  await page.screenshot({ path: `${shots}/8-voix.png` });
+  // Enregistrer un réglage perso
+  await page.tap('[data-save]');
+  await page.fill('[data-save-name]', 'Ma voix');
+  await page.tap('[data-save-ok]');
+  assert.ok(await page.isVisible('.chip[data-preset="Ma voix"]'), 'réglage perso affiché');
+  await page.tap('[data-apply]');
+  await page.waitForFunction(() => atelier.state.track.undoStack.at(-1)?.label === 'Voix', null, { timeout: 30000 });
+  await page.waitForSelector('#busy', { state: 'hidden' });
+  assert.equal(await page.evaluate(() => atelier.state.track.length), demoLen, 'la voix garde la durée');
+  const after = await page.evaluate(() => Array.from(atelier.state.track.render(20000, 20010)[0]));
+  assert.notDeepEqual(after, before, 'le son a changé');
+  await page.tap('#btn-undo');
+  assert.deepEqual(await page.evaluate(() => Array.from(atelier.state.track.render(20000, 20010)[0])), before, 'annuler la voix');
+  // Le réglage perso survit à un rechargement.
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('atelier.voicePresets')).map((p) => p.name)), ['Ma voix']);
+
+  // ----- Étape 2 : effets -----
+  const sr2 = await page.evaluate(() => atelier.state.track.sampleRate);
+  await page.tap('#btn-fx');
+  await page.waitForSelector('#fx-dialog[open] .fx-tile');
+  await page.screenshot({ path: `${shots}/9-effets.png` });
+  await page.tap('[data-fx="fadein"]');
+  await page.waitForSelector('#busy', { state: 'hidden' });
+  const faded = await page.evaluate(() => atelier.state.track.render(0, 200)[0].reduce((a, b) => Math.max(a, Math.abs(b)), 0));
+  assert.ok(faded < 0.02, `le début est en fondu (${faded})`);
+  assert.equal(await page.evaluate(() => atelier.view.selection.b), 3 * sr2, 'fondu sur les 3 premières secondes');
+
+  await page.evaluate(() => atelier.view.setSelection(0, atelier.state.track.length));
+  await page.tap('#btn-fx');
+  await page.tap('[data-fx="speed"]');
+  await page.locator('.slider[data-id="pct"] input').fill('200');
+  await page.tap('[data-preview]');
+  await page.waitForFunction(() => atelier.panels.preview.playing, null, { timeout: 15000 });
+  await page.screenshot({ path: `${shots}/10-vitesse.png` });
+  await page.tap('[data-apply]');
+  await page.waitForFunction((n) => Math.abs(atelier.state.track.length - n / 2) < 2, demoLen, { timeout: 30000 });
+
+  await page.tap('#btn-fx');
+  await page.tap('[data-fx="eq"]');
+  await page.locator('.slider[data-id="bass"] input').fill('6');
+  await page.tap('[data-apply]');
+  await page.waitForFunction(() => atelier.state.track.undoStack.at(-1)?.label === 'Égaliseur', null, { timeout: 15000 });
+
+  await page.tap('#btn-fx');
+  await page.tap('[data-fx="reverse"]');
+  await page.waitForFunction(() => atelier.state.track.undoStack.at(-1)?.label === 'Inverser', null, { timeout: 15000 });
+  await page.waitForSelector('#busy', { state: 'hidden' });
+
   // Ouvrir une vidéo à deux pistes audio (dont une illisible, comme sur iPhone)
   await page.keyboard.press('Escape');
   await page.setInputFiles('#file-input', 'tests/fixtures/video-deux-pistes.mov');

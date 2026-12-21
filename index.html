@@ -65,6 +65,8 @@
     <nav class="tools" aria-label="Édition">
       <button id="btn-undo" class="tool" type="button" disabled><span>↶</span>Annuler</button>
       <button id="btn-redo" class="tool" type="button" disabled><span>↷</span>Rétablir</button>
+      <button id="btn-voice" class="tool accent" type="button"><span>◉</span>Voix</button>
+      <button id="btn-fx" class="tool accent" type="button"><span>ƒx</span>Effets</button>
       <button id="btn-cut" class="tool" type="button" data-needs-sel><span>✂︎</span>Couper</button>
       <button id="btn-copy" class="tool" type="button" data-needs-sel><span>⧉</span>Copier</button>
       <button id="btn-paste" class="tool" type="button" disabled><span>📋</span>Coller</button>
@@ -140,6 +142,8 @@
       </div>
     </form>
   </dialog>
+
+  <dialog id="fx-dialog" class="sheet tall" aria-label="Voix et effets"></dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <div id="busy" class="busy" hidden><div class="spinner"></div><p id="busy-text">Chargement…</p></div>
