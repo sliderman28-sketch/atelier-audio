@@ -27,7 +27,7 @@ function rng(seed) {
  * Détection de la hauteur (algorithme YIN) puis placement des repères de période.
  * Renvoie { marks, periods, voiced, voicedRatio }.
  */
-export function analyzePitch(mono, sr) {
+export function analyzePitch(mono, sr, { strict = 0.15, loose = 0.3, marks: wantMarks = true } = {}) {
   const n = mono.length;
   // Sous-échantillonnage vers ~11 kHz (moyenne de D échantillons : filtre passe-bas grossier).
   const D = Math.max(1, Math.round(sr / 11025));
@@ -74,7 +74,7 @@ export function analyzePitch(mono, sr) {
       d[tau] = cum > 0 ? (s * tau) / cum : 1;
     }
     for (let tau = minLag; tau <= maxLag; tau++) {
-      if (d[tau] < 0.15) {
+      if (d[tau] < strict) {
         while (tau + 1 <= maxLag && d[tau + 1] < d[tau]) tau++;
         best = tau;
         break;
@@ -84,9 +84,17 @@ export function analyzePitch(mono, sr) {
       // Pas de minimum net : on prend le plus bas, mais seulement s'il reste assez périodique.
       let bt = minLag;
       for (let tau = minLag; tau <= maxLag; tau++) if (d[tau] < d[bt]) bt = tau;
-      if (d[bt] < 0.3) best = bt;
+      if (d[bt] < loose) best = bt;
     }
     if (best > 0) {
+      // Erreur d'octave : si une période deux fois plus courte est presque aussi nette, c'est elle.
+      for (const div of [2, 3]) {
+        const c = Math.round(best / div);
+        if (c < minLag) continue;
+        let m = c;
+        for (let t2 = c - 1; t2 <= c + 1; t2++) if (d[t2] < d[m]) m = t2;
+        if (d[m] < Math.max(2.5 * strict, d[best] + 0.12)) { best = m; break; }
+      }
       // Interpolation parabolique pour une période plus précise.
       const a = d[best - 1], b = d[best], c = d[best + 1];
       const den = a - 2 * b + c;
@@ -117,6 +125,10 @@ export function analyzePitch(mono, sr) {
       if (sm[f]) voicedLoud++;
     }
   }
+
+  const voicedRatio = loud ? voicedLoud / loud : 0;
+  const frameSeconds = (hop * D) / sr;
+  if (!wantMarks) return { f0: sm, rms, frameSeconds, voicedRatio };
 
   // Repères de période sur le signal d'origine, alignés sur les crêtes d'un signal lissé.
   const lp = new Float32Array(n);
@@ -176,7 +188,10 @@ export function analyzePitch(mono, sr) {
     marks: Int32Array.from(marks),
     periods: Float32Array.from(periods),
     voiced: Uint8Array.from(voiced),
-    voicedRatio: loud ? voicedLoud / loud : 0,
+    voicedRatio,
+    f0: sm,
+    rms,
+    frameSeconds,
   };
 }
 

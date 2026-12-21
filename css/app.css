@@ -462,3 +462,39 @@ dialog .project-list li { background: var(--panel-2); }
 /* Égaliseur */
 .fx-presets { margin-bottom: 10px; }
 .eq-curve { display: block; width: 100%; height: 90px; margin-bottom: 8px; border-radius: 10px; background: rgba(255, 255, 255, 0.04); }
+
+/* Prompt Suno */
+.suno-progress { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.1); overflow: hidden; margin: 12px 0 6px; }
+.suno-progress > div { height: 100%; width: 0; background: var(--accent); transition: width 0.2s; }
+.suno-summary { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 4px 0 10px; }
+.suno-summary > div { background: rgba(255, 255, 255, 0.05); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+.suno-summary span { font-size: 12px; color: var(--muted); }
+.suno-summary b { font-size: 17px; }
+.suno-summary small { font-size: 12px; color: var(--muted); }
+.suno-h { font-size: 15px; margin: 18px 0 8px; }
+.suno-h small { font-weight: 400; color: var(--muted); }
+.chips.wrap { flex-wrap: wrap; overflow: visible; }
+.chip small { opacity: 0.7; font-size: 11px; margin-left: 2px; }
+.suno-select { background: rgba(255, 255, 255, 0.08); color: inherit; border: 0; border-radius: 10px; padding: 8px 10px; font: inherit; font-size: 14px; max-width: 100%; }
+[data-genre-more] { margin-top: 8px; }
+.suno-field { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; font-size: 14px; }
+.suno-sections { list-style: none; padding: 0; margin: 0 0 8px; display: flex; flex-direction: column; gap: 6px; }
+.suno-sections li { display: flex; align-items: center; gap: 8px; background: rgba(255, 255, 255, 0.04); border-radius: 12px; padding: 6px 8px; }
+.suno-sections .btn.icon { width: 34px; height: 34px; flex: none; }
+.suno-time { font-size: 13px; color: var(--muted); min-width: 86px; font-variant-numeric: tabular-nums; }
+.suno-sections select { flex: 1; min-width: 0; }
+.suno-sung { font-size: 13px; display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.suno-out { display: flex; flex-direction: column; gap: 10px; }
+.suno-card { background: rgba(255, 255, 255, 0.05); border-radius: 14px; padding: 10px 12px; }
+.suno-card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.suno-card-head b { flex: 1; }
+.suno-count { font-size: 12px; color: var(--muted); }
+.suno-card textarea, .suno-card input[type="text"] {
+  width: 100%; box-sizing: border-box; background: rgba(0, 0, 0, 0.25); color: inherit; border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px; padding: 10px; font: 14px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; resize: vertical;
+}
+.suno-set { display: flex; justify-content: space-between; padding: 6px 0; border-top: 1px solid rgba(255, 255, 255, 0.06); font-size: 14px; }
+.suno-tags { margin-top: 8px; }
+.suno-tags summary { font-size: 14px; color: var(--accent); padding: 6px 0; }
+.suno-add { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.suno-add input { flex: 1 1 160px; }

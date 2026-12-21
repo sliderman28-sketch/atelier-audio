@@ -10,6 +10,7 @@ import {
   storageAvailable, askPersistence, newProjectId, saveProject, listProjects, loadProject, deleteProject, renameProject,
 } from './storage.js';
 import { probeMp4, needsExtraction, extractAacAsAdts, leadingSkip } from './mp4audio.js';
+import { SunoPage } from './suno-page.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -454,6 +455,18 @@ const panels = new Panels($('fx-dialog'), {
   },
 });
 
+const suno = new SunoPage($('suno-dialog'), {
+  track: () => state.track,
+  name: () => state.fileName,
+  toast,
+  playRange(a, b) {
+    player.stop(true);
+    view.setSelection(a, b);
+    player.play(a, b, false);
+  },
+  stop: () => player.stop(true),
+});
+
 // ---------- Export ----------
 
 const RINGTONE_MAX_SECONDS = 40;
@@ -720,6 +733,7 @@ function openMenu() {
   player.stop(true);
   const inProject = !$('editor').hidden;
   $('menu-rename').hidden = !inProject;
+  $('menu-suno').hidden = !inProject;
   $('menu-close').hidden = !inProject;
   renderProjects();
   $('menu-dialog').showModal();
@@ -744,6 +758,8 @@ fileInput.addEventListener('change', () => {
 $('btn-open').onclick = openMenu;
 $('menu-open').onclick = () => { $('menu-dialog').close(); pickFile(false); };
 $('menu-record').onclick = openRecorder;
+$('menu-suno').onclick = () => { $('menu-dialog').close(); suno.open(); };
+$('btn-suno').onclick = () => { player.stop(true); suno.open(); };
 $('menu-close').onclick = () => { $('menu-dialog').close(); closeProject(); };
 $('menu-rename').onclick = () => {
   const name = prompt('Nouveau nom du projet', state.fileName);
@@ -844,4 +860,4 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 }
 
 // Accès pour les tests automatisés.
-window.atelier = { state, view, player, actions, loadDemo, panels, saveNow, openProject, recorder };
+window.atelier = { state, view, player, actions, loadDemo, panels, saveNow, openProject, recorder, suno, newProjectFrom };

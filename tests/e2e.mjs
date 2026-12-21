@@ -18,7 +18,7 @@ await new Promise((r) => setTimeout(r, 400));
 const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
 const errors = [];
 try {
-  const ctx = await browser.newContext({ ...devices['iPhone 14 Pro Max'], acceptDownloads: true, permissions: ['microphone'] });
+  const ctx = await browser.newContext({ ...devices['iPhone 14 Pro Max'], acceptDownloads: true, permissions: ['microphone', 'clipboard-read', 'clipboard-write'] });
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
@@ -187,6 +187,43 @@ try {
   await page.tap('[data-fx="reverse"]');
   await page.waitForFunction(() => atelier.state.track.undoStack.at(-1)?.label === 'Inverser', null, { timeout: 15000 });
   await page.waitForSelector('#busy', { state: 'hidden' });
+
+  // ----- Prompt Suno -----
+  await page.evaluate(async () => {
+    const { synthSong } = await import('/tests/helpers/song.mjs');
+    const { mono, sr } = synthSong({ voice: true, sr: 48000 });
+    atelier.newProjectFrom([mono], sr, 'Morceau test');
+  });
+  await page.tap('#btn-suno');
+  await page.waitForSelector('#suno-dialog[open] [data-analyze]');
+  await page.screenshot({ path: `${shots}/19-suno-debut.png` });
+  await page.tap('#suno-dialog [data-analyze]');
+  await page.waitForSelector('#suno-dialog [data-results]:not([hidden])', { timeout: 60000 });
+  const styles = await page.inputValue('#suno-dialog [data-out="styles"]');
+  assert.match(styles, /128 BPM, A minor/, styles);
+  assert.match(styles, /female vocals, French lyrics/);
+  const lyrics = await page.inputValue('#suno-dialog [data-out="lyrics"]');
+  assert.match(lyrics, /^\[Intro\][\s\S]*\[Verse 1\][\s\S]*\[Chorus\]/);
+  assert.equal(await page.locator('#suno-dialog .suno-sections li').count(), 6);
+  await page.screenshot({ path: `${shots}/20-suno-analyse.png` });
+  // Changer de genre et de voix met à jour les champs
+  await page.locator('#suno-dialog input[name="sv"][value="none"] + span').tap();
+  assert.match(await page.inputValue('#suno-dialog [data-out="styles"]'), /instrumental/);
+  await page.locator('#suno-dialog input[name="sv"][value="female"] + span').tap();
+  // Renommer une section
+  await page.selectOption('#suno-dialog [data-label="2"]', 'Hook');
+  assert.match(await page.inputValue('#suno-dialog [data-out="lyrics"]'), /\[Hook\]/);
+  // Balises : en ajouter une et l'insérer
+  await page.locator('#suno-dialog .suno-tags summary').tap();
+  await page.fill('#suno-dialog [data-new-tag]', 'Drum Break');
+  await page.tap('#suno-dialog [data-add-tag]');
+  await page.locator('#suno-dialog [data-tag="Drum Break"]').tap();
+  assert.match(await page.inputValue('#suno-dialog [data-out="lyrics"]'), /\[Drum Break\]/);
+  await page.locator('#suno-dialog [data-out="styles"]').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${shots}/21-suno-champs.png` });
+  await page.tap('#suno-dialog [data-copy-all]');
+  await page.waitForSelector('#toast:not([hidden])');
+  await page.tap('#suno-dialog [data-close]');
 
   // ----- Étape 3 : silences -----
   await page.evaluate(() => atelier.loadDemo()); // la démo contient un silence de 1,2 s

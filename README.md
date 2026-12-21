@@ -18,6 +18,7 @@
 - **Enregistrer au micro**, puis ouvrir l’enregistrement comme nouveau projet ou l’insérer au curseur.
 - **Export M4A** (AAC) et **sonnerie iPhone `.m4r`** (40 s au plus, avec le mode d’emploi pour l’installer via GarageBand).
 - **Projets sauvegardés automatiquement** sur l’iPhone (IndexedDB) : on les retrouve à la réouverture, avec renommage et suppression.
+- **Prompt Suno** (bouton Suno ou Menu) : l’app analyse le morceau (tempo, tonalité, structure, voix, caractère du son) et prépare tous les champs du mode Avancé de Suno — paroles avec les balises de sections, styles, styles à exclure, genre vocal, étrangeté, influence du style, titre — à copier. Tout est modifiable, et le catalogue de balises peut être complété dans l’app.
 - Raccourcis clavier avec un clavier (espace, ⌘Z, ⌘X, ⌘C, ⌘V, ⌘A, ⌘T, Suppr).
 
 ## Feuille de route
@@ -25,8 +26,9 @@
 1. ✅ Éditeur de base
 2. ✅ Effets : fondus, normalisation, vitesse, égaliseur, **panneau Voix** (hauteur, corps, grain, souffle, préréglages)
 3. ✅ Suppression des silences, découpage automatique, enregistrement au micro, sonneries `.m4r`, réduction de bruit, sauvegarde des projets
-4. Séparation des pistes (voix, batterie, basse, guitare, piano, reste) par IA sur l’appareil
-5. Multipiste, spectrogramme
+4. Prompt Suno : ✅ analyse et prompt ; à venir : retranscription des paroles
+5. Séparation des pistes (voix, batterie, basse, guitare, piano, reste) par IA sur l’appareil
+6. Multipiste, spectrogramme
 
 ## Installer sur iPhone
 
@@ -65,6 +67,8 @@ npm run e2e        # test de bout en bout dans Chromium, écran d’iPhone (Play
 | `js/m4a.js` | Encodage AAC (WebCodecs, ou MediaRecorder en secours) et assemblage du fichier M4A / M4R |
 | `js/storage.js` | Sauvegarde des projets dans IndexedDB |
 | `js/recorder.js`, `js/rec-worklet.js` | Enregistrement au micro |
+| `js/dsp/analyze.js` | Analyse musicale : tempo (attaques + autocorrélation), tonalité (chroma + profils de Krumhansl), sections (matrice d’auto-similarité et nouveauté), détection de voix |
+| `js/suno.js`, `js/suno-tags.js`, `js/suno-page.js` | Genres probables, construction du prompt Suno, catalogue de balises, page Prompt Suno |
 | `js/app.js` | Interface et branchements |
 | `sw.js` | Cache hors ligne (changer `VERSION` à chaque publication) |
 
